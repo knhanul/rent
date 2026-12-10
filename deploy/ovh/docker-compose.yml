@@ -1,0 +1,39 @@
+# /srv/rent/docker-compose.yml — rent.nuni.co.kr (OVH 51.79.248.184)
+# Caddy(web 네트워크) → rent:8000. DB 는 공용 Postgres `nuni-db` 의 nuni_rent DB/역할.
+# 사진·계약서 파일: NAS Nuni-service/rent 를 /srv/rent/nas/uploads 에 CIFS 로 마운트(uid 1000) → 컨테이너 /data/uploads (moa 와 같은 방식).
+#   NAS 가 안 붙어 있으면 그 자리의 빈 폴더(root 000, chattr +i)가 보여 업로드가 즉시 실패한다(로컬 디스크에 몰래 저장 안 됨).
+name: rent
+
+services:
+  rent:
+    build:
+      context: ./app
+    image: local/rent:${APP_REV:-latest}
+    container_name: rent
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      UPLOAD_DIR: /data/uploads
+    volumes:
+      - type: bind
+        source: /srv/rent/nas
+        target: /data
+        bind:
+          propagation: rslave
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [web, nuni-db]
+    mem_limit: 384m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=4).status==200 else 1)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 20s
+
+networks:
+  web: { external: true }
+  nuni-db: { external: true }
