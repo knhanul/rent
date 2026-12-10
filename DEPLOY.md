@@ -35,3 +35,7 @@ sudo /srv/rent/deploy.sh <커밋>
 
 ## 확인
 `curl -fsS https://rent.nuni.co.kr/healthz`
+
+## 도메인
+- 2026-12-10 11:16 KST: DNS A `rent` → 51.79.248.184 확인 후 Caddy 에 rent 사이트 켬. Let's Encrypt 인증서 발급 성공, 외부에서 https://rent.nuni.co.kr 정상.
+- Caddy 백업: `/srv/caddy/conf/Caddyfile.bak-pre-rent-on-*`

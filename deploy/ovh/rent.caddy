@@ -1,5 +1,5 @@
 # /srv/caddy/conf/pending/rent.caddy — rent.nuni.co.kr
-# DNS(A rent → 51.79.248.184)가 생긴 뒤에만 Caddyfile 에 `import pending/rent.caddy` 를 켠다 (그 전에 켜면 인증서 발급 실패 반복).
+# 2026-12-10 11:16 KST Caddyfile 에서 켬(import).
 rent.nuni.co.kr {
 	import common
 	request_body {
