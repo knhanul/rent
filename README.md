@@ -6,7 +6,7 @@
 
 ## 1. 구현 범위
 
-- 개별 계정 로그인·로그아웃, 동일 PostgreSQL 원장 공동 사용
+- 누니 ID(카카오) 로그인·로그아웃(허용 목록에 있는 최대 2명), 동일 PostgreSQL 원장 공동 사용 — 비밀번호 로그인은 2026-12-10 제거(DEPLOY.md)
 - 모바일 반응형 화면 및 PC 브라우저, 대시보드, 건물·호실·세입자·계약
 - 갱신 의사(미확인/고민 중/갱신 희망/퇴실 희망), 확인일·재확인일·변경 조건·담당자·협의 이력, 갱신 계약 생성 및 이전 계약 보존
 - 월별 청구, 부분 납부, 입금 배분 및 취소, 은행 CSV 가져오기, 입금자명 매칭 후보
@@ -53,14 +53,11 @@ PUBLIC_ORIGIN=http://127.0.0.1:8000
 
 ```sh
 python manage.py init-db
-python manage.py add-user --username owner --display-name 관리자A
-python manage.py add-user --username partner --display-name 관리자B
+# 로그인은 누니 ID(카카오)입니다. .env 에 NUNI_ID_* 와 RENT_ALLOWED_NUNI_SUBS(허용할 누니 회원 ID)를 넣으세요.
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-각 계정의 비밀번호는 명령이 실행된 뒤 프롬프트에 입력합니다(12자 이상). 브라우저에서 `http://127.0.0.1:8000` 접속. 다른 스마트폰에서 접근하려면 운영 서버에 설치하고 HTTPS를 설정합니다. 임시 로컬 네트워크 접근은 `--host 0.0.0.0`과 실제 접속 URL에 맞춘 `PUBLIC_ORIGIN`이 필요하나, 실제 개인정보는 HTTPS 환경에서만 입력하세요.
-
-계정 초기화: `python manage.py reset-password --username owner` / 비활성화: `python manage.py disable-user --username partner`.
+사용자 관리: `python manage.py list-users` / `disable-user --username nuni:<회원ID>` / `sign-out-all`. 접속 허용 목록은 `.env` 의 `RENT_ALLOWED_NUNI_SUBS`. 자세한 운영 방법은 `DEPLOY.md`.
 
 ## 4. 운영 배포(필수 확인)
 
