@@ -42,6 +42,29 @@ const act = (action) =>
     b.click();
     b.remove();
   }, action);
+// 모바일 화면 점검: 가로로 넘치면 오류, 너무 작은 버튼(36px 미만)은 목록으로 보고
+const small = new Map();
+const checkFit = async (name) => {
+  const r = await page.evaluate(() => {
+    const W = window.innerWidth;
+    const over = document.documentElement.scrollWidth > W + 1;
+    const wide = over
+      ? [...document.querySelectorAll('main *, header *, nav *')]
+          .filter((e) => e.getBoundingClientRect().right > W + 1 && !e.closest('.chips, .tabs, .scrollx'))
+          .slice(0, 3)
+          .map((e) => e.tagName + '.' + e.className)
+      : [];
+    const tiny = [...document.querySelectorAll('button, a[href], [data-action]')]
+      .filter((e) => {
+        const b = e.getBoundingClientRect();
+        return b.width > 0 && b.height > 0 && (b.height < 36 || b.width < 36) && !e.closest('#modal[hidden]');
+      })
+      .map((e) => (e.textContent || e.getAttribute('aria-label') || '').trim().slice(0, 12));
+    return { over, wide, tiny };
+  });
+  if (r.over) errors.push(`가로 넘침: ${name} ${r.wide.join(', ')}`);
+  for (const t of r.tiny) small.set(t, (small.get(t) || new Set()).add(name));
+};
 
 await page.goto(base + '/');
 await page.waitForSelector('.stats');
@@ -51,6 +74,7 @@ for (const p of ['rooms', 'inbox', 'files', 'renewals', 'payments', 'more', 'ten
   await settle();
   const h1 = await page.locator('h1').first().textContent();
   if (!h1 || h1 === 'undefined') errors.push('no title for ' + p);
+  await checkFit('page-' + p);
   if (['messages', 'options'].includes(p)) await snap('page-' + p);
 }
 // 호실 상세: 모든 탭
@@ -62,6 +86,7 @@ const tabs = await page.locator('.tabs button').allTextContents();
 for (const t of tabs) {
   await click(`.tabs button:has-text("${t}")`);
   await settle();
+  await checkFit('room-' + t);
   if (t === '대화' || t === '사진·문서' || t === '기본정보') await snap('room-' + t.replace('·', ''));
 }
 // 대화 보기 → 메시지 추가 → 다시 열린 대화에 반영
@@ -376,6 +401,25 @@ await page.waitForSelector('.tiles .tile');
 await snap('share-batch');
 const left = await page.evaluate(async () => (await (await caches.open('rent-share')).keys()).length);
 if (left) errors.push('share cache not cleared: ' + left);
+// 자료가 쌓인 뒤 다시 모든 화면 폭 점검
+await page.goto(base + '/');
+await page.waitForSelector('.stats');
+for (const p of ['home', 'rooms', 'inbox', 'files', 'renewals', 'payments', 'more', 'tenants', 'leases', 'transactions', 'settlements', 'tasks', 'messages', 'history', 'options', 'import', 'ai']) {
+  await act('nav:' + p);
+  await settle();
+  await checkFit('after-' + p);
+}
+await act('nav:rooms');
+await settle();
+await click('button.room:has-text("302")');
+await settle();
+for (const t of await page.locator('.tabs button').allTextContents()) {
+  await click(`.tabs button:has-text("${t}")`);
+  await settle();
+  await checkFit('after-room-' + t);
+}
+if (small.size) console.log('작은 터치 영역(36px 미만): ' + [...small].map(([t, w]) => `${t || '(빈 글자)'}×${w.size}`).join(' · '));
+
 // 로그인 화면 (쿠키 없음)
 const anon = await browser.newContext({ ...devices['Galaxy S9+'] });
 const lp = await anon.newPage();

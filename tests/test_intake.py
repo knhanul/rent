@@ -133,7 +133,7 @@ def test_register_conversation_meter_contract_bank(api):
 
     # 계약서: 계약에 연결
     b = api.post('/intake/batches', {'doc_type': 'contract', 'unit_id': u301, 'lease_id': lease})['id']
-    pdf = api.c.post(f'/api/intake/batches/{b}/files', files={'file': ('계약서.pdf', b'%PDF-1.4 test', 'application/pdf')}).json()
+    pdf = api.c.post(f'/api/intake/batches/{b}/files', files={'file': ('계약서.pdf', b'%PDF-1.4 test\n%%EOF', 'application/pdf')}).json()
     api.post(f'/intake/batches/{b}/register', {})
     f = next(f for f in api.get('/files?doc_type=contract'))
     assert f['id'] == pdf['file_id'] and f['kind'] == 'document' and {'type': 'lease', 'id': lease, 'role': 'contract'} in f['links']

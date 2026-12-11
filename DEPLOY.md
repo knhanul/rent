@@ -56,6 +56,21 @@ sudo /srv/rent/deploy.sh <커밋>
 - DB: `sudo /srv/rent/rollback.sh db /var/backups/nuni-db/<날짜>` (그 폴더의 `nuni_rent.dump`) — 지금 DB 를 먼저 덤프해 둠
 - 첨부 파일은 NAS `/mnt/nas-svc/rent/` 에 있으며 DB 되돌리기와 무관(별도 백업 필요 시 폴더 복사)
 
+## 백업 복구 확인 (v0.6 6단계부터, 월 1회 권장) — 미검증
+매일 밤 DB 백업(`/var/backups/nuni-db/<날짜>/nuni_rent.dump`)이 실제로 복구되는지 임시 DB에서 확인한다. 운영 DB와 NAS 파일은 바꾸지 않는다.
+```bash
+sudo /srv/rent/restore-check.sh                              # 가장 최근 백업
+sudo /srv/rent/restore-check.sh /var/backups/nuni-db/<날짜>   # 특정 날짜
+```
+- 백업을 임시 DB `nuni_rent_restore_check` 에 복구 → 표별 건수(복구본 | 지금 운영 DB)와 입출금 합계 비교 → 구조 확인 → `verify-files`(NAS 첨부 원본이 모두 있고 SHA-256 이 같은지) → 임시 DB 삭제.
+- 건수는 백업 이후 입력한 만큼만 운영 쪽이 많아야 정상. 복구본이 0 이거나 크게 적으면 백업을 점검한다.
+- `verify-files` 가 `없음`/`내용 다름` 을 보고하면 NAS 를 점검한다(종료 코드 1). `DB에 없는 파일` 은 v0.5 시절 원본 등으로 문제는 아니다.
+- **NAS 첨부 파일 백업**은 DB 백업과 별개다. NAS 쪽 스냅샷/복제(Hyper Backup 등)로 `Nuni-service/rent` 폴더를 백업하고, 가끔 한 파일을 꺼내 열리는지 확인한다.
+- 개발 환경에서는 `tools/restore_rehearsal.sh` 가 같은 과정(pg_dump → pg_restore → stats 비교 → verify-files → init-db)을 로컬 PostgreSQL 로 끝까지 돌린다.
+
+운영 점검용 명령(컨테이너 안): `python manage.py stats`(표별 건수·입출금 합계), `python manage.py verify-files`(첨부 원본 점검).
+v0.6 6단계부터 `/openapi.json`·`/docs` 는 열리지 않는다(외부에 API 목록을 보이지 않음).
+
 ## 확인
 `curl -fsS https://rent.nuni.co.kr/healthz`
 `curl -fsSI https://rent.nuni.co.kr/sw.js` · `curl -fsS https://rent.nuni.co.kr/manifest.webmanifest` (v0.6 1단계부터)

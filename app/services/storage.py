@@ -42,6 +42,8 @@ def inspect(raw, allow_pdf=True):
     if raw[:5] == b'%PDF-':
         if not allow_pdf:
             fail('사진은 이미지 파일만 가능합니다.')
+        if b'%%EOF' not in raw[-2048:]:  # 머리만 PDF로 꾸민 파일·잘린 파일 거절
+            fail('PDF 파일이 손상되었거나 끝까지 올라오지 않았습니다.')
         return 'application/pdf', None, None, None, None
     try:
         with Image.open(io.BytesIO(raw)) as im:

@@ -27,7 +27,8 @@ async def lifespan(app):
     ai.WORKER.wake()
 
 
-app = FastAPI(title='NUNI RENT', version=APP_VERSION, docs_url=None, redoc_url=None, lifespan=lifespan)
+app = FastAPI(title='NUNI RENT', version=APP_VERSION, docs_url=None, redoc_url=None, openapi_url=None,
+              lifespan=lifespan)
 
 CSP = (
     "default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; "

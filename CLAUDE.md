@@ -30,6 +30,8 @@ app/services/banktx.py   은행 거래 날짜 해석·중복 판단(잔액/시�
 app/static/js/         빌드 없는 ES 모듈. view.js 등록부(pages, roomTabs, actions)에 각 pages/*.js가 등록
                        upload.js(파일 선택·한 장씩 업로드), pwa.js(서비스워커·공유 처리), prefs.js(기기 편의 설정)
 app/static/sw.js       서비스워커(화면 파일 네트워크 우선, 공유 파일 임시 보관). main.py가 빌드 id를 넣어 /sw.js로 제공
+manage.py              init-db·reset-db·사용자 관리·stats(표별 건수)·verify-files(첨부 원본 SHA-256 점검)
+tools/restore_rehearsal.sh  로컬 PG로 pg_dump→pg_restore→stats 비교→verify-files (운영용은 deploy/ovh/restore-check.sh)
 tests/                 pytest (SQLite 기본, TEST_DATABASE_URL로 PostgreSQL), tests/ui/ Playwright 점검
 ```
 - 프런트 버튼은 `data-action="이름:값:값"` → `actions[이름]`. 새 화면은 `pages.이름 = {title, render, load?}`, 호실 탭은 `addRoomTab({key,label,render,load?})`.
@@ -38,6 +40,7 @@ tests/                 pytest (SQLite 기본, TEST_DATABASE_URL로 PostgreSQL), 
 - `/api/data`는 작은 기본 장부만 준다. 계속 쌓이는 자료(사진·대화·이력·AI)는 화면별 API + `load()`.
 - `data-action`은 값 두 칸(k, z)만 넘긴다. 더 필요하면 `종류.번호.호실`처럼 점으로 묶는다(pages/links.js).
 - 저장 전 사용자 확인이 필요한 경고는 HTTP 428 → 화면이 `confirm()` 후 `confirm_warnings: true`로 다시 보낸다(`ui.js` form, 수집함 등록).
+- 새 API는 로그인 필요가 기본(`tests/test_security.py`가 모든 경로를 익명으로 호출해 401 확인). 공개가 필요하면 그 테스트의 PUBLIC에 이유와 함께 추가.
 - 사용자 값은 항상 `esc()`. CSP가 인라인 스크립트·인라인 style 속성을 막는다(클래스 사용).
 
 ## 테스트
@@ -45,7 +48,7 @@ tests/                 pytest (SQLite 기본, TEST_DATABASE_URL로 PostgreSQL), 
 python -m pytest -q tests
 TEST_DATABASE_URL=postgresql+psycopg://nuni_rent:<pw>@127.0.0.1:5432/nuni_rent_test python -m pytest -q tests
 python tests/ui/serve.py /tmp/ui 8765 &   # 임시 DB+로그인 세션으로 서버
-node tests/ui/smoke.mjs /tmp/ui 8765      # 모든 화면·탭을 Galaxy 크기로 열고 JS 오류 검사
+node tests/ui/smoke.mjs /tmp/ui 8765      # 모든 화면·탭을 Galaxy 크기로 열고 JS 오류·가로 넘침 검사 (작업 폴더는 매번 새로)
 ```
 실제로 실행하지 않은 테스트를 통과했다고 쓰지 않는다. 실기기(갤럭시)·운영 서버 확인은 사용자 몫이며 PLAN.md에 "미검증"으로 표시한다.
 

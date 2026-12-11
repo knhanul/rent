@@ -65,7 +65,7 @@ python manage.py init-db
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
-사용자 관리: `python manage.py list-users` / `disable-user --username nuni:<회원ID>` / `sign-out-all`. 접속 허용 목록은 `.env` 의 `RENT_ALLOWED_NUNI_SUBS`. 자세한 운영 방법은 `DEPLOY.md`.
+사용자 관리: `python manage.py list-users` / `disable-user --username nuni:<회원ID>` / `sign-out-all`. 접속 허용 목록은 `.env` 의 `RENT_ALLOWED_NUNI_SUBS`. 점검: `python manage.py stats`(표별 건수·입출금 합계) / `verify-files`(첨부 원본 존재·SHA-256 확인). 자세한 운영 방법은 `DEPLOY.md`.
 
 ## 4. 운영 배포(필수 확인)
 
@@ -82,7 +82,7 @@ pg_dump -Fc -h 127.0.0.1 -U nuni_rent -d nuni_rent -f rent_backup.dump
 # private_uploads/ 전체도 별도 암호화 백업
 ```
 
-복구 시 별도 테스트 DB에서 `pg_restore`와 파일 복원을 검증합니다. JSON 내보내기는 업무 자료 열람용이며 완전한 복구 파일이 아닙니다. `manage.py init-db`는 없는 테이블만 만들며, DB 구조가 코드와 다르면 멈춥니다. 구조가 바뀐 버전으로 올릴 때는 백업 후 `manage.py reset-db --confirm "DELETE ALL RENT DATA"`로 초기화합니다(DEPLOY.md).
+복구 시 별도 테스트 DB에서 `pg_restore`와 파일 복원을 검증합니다(운영: `deploy/ovh/restore-check.sh`, 개발: `tools/restore_rehearsal.sh <작업폴더>` — 로컬 PostgreSQL 필요, `PGURL` 지정). JSON 내보내기는 업무 자료 열람용이며 완전한 복구 파일이 아닙니다. `manage.py init-db`는 없는 테이블만 만들며, DB 구조가 코드와 다르면 멈춥니다. 구조가 바뀐 버전으로 올릴 때는 백업 후 `manage.py reset-db --confirm "DELETE ALL RENT DATA"`로 초기화합니다(DEPLOY.md).
 
 ## 5. 기존 엑셀 이전
 
@@ -122,7 +122,8 @@ app/nuni_auth.py         누니 ID(OIDC) 로그인
 app/static/index.html    웹 앱 진입점
 app/static/style.css     모바일/PC 반응형 UI
 app/static/js/           빌드 없는 ES 모듈 (main.js → view.js 등록부 → pages/*.js 화면별)
-manage.py                init-db, reset-db, 사용자 관리
+manage.py                init-db, reset-db, 사용자 관리, stats, verify-files
+tools/restore_rehearsal.sh  백업→복구 리허설(로컬 PostgreSQL)
 tests/                   pytest (SQLite / PostgreSQL), tests/ui/ 브라우저 점검
 CLAUDE.md                개발 원칙·구조 요약 (AI 개발 도구용)
 PLAN.md                  개발 계획 및 진행 현황

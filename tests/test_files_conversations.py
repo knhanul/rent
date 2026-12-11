@@ -61,10 +61,10 @@ def test_files_hash_dedupe_links_and_privacy(api):
     r = api.c.post('/api/files', data={'unit_id': u2, 'title': 'x', 'reading_id': rd},
                    files={'file': ('a.jpg', jpeg('red'), 'image/jpeg')})
     assert r.status_code == 400
-    r = api.c.post('/api/files', data={'unit_id': u, 'title': 'pdf'}, files={'file': ('a.pdf', b'%PDF-1.4 x', 'application/pdf')})
+    r = api.c.post('/api/files', data={'unit_id': u, 'title': 'pdf'}, files={'file': ('a.pdf', b'%PDF-1.4 x\n%%EOF', 'application/pdf')})
     assert r.status_code == 400
     r = api.c.post('/api/files', data={'unit_id': u, 'title': 'pdf', 'kind': 'document'},
-                   files={'file': ('a.pdf', b'%PDF-1.4 x', 'application/pdf')})
+                   files={'file': ('a.pdf', b'%PDF-1.4 x\n%%EOF', 'application/pdf')})
     assert r.status_code == 200
 
     # 정보 수정: 촬영일 직접 입력 / 비우기

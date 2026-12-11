@@ -1,6 +1,6 @@
 """UI 점검용 서버: 임시 SQLite DB + 예제 데이터 + 로그인 세션을 만들고 uvicorn을 띄운다.
 
-사용: python tests/ui/serve.py <작업폴더> [포트]
+사용: python tests/ui/serve.py <작업폴더> [포트]   (UI_DATABASE_URL 이 있으면 그 DB를 초기화해 사용)
   <작업폴더>/token 에 세션 쿠키 값을 쓴다. 운영 DB와 무관(SQLite 임시 파일).
 """
 import os
@@ -13,7 +13,8 @@ port = int(sys.argv[2]) if len(sys.argv) > 2 else 8765
 work.mkdir(parents=True, exist_ok=True)
 SUB = '01a0dff1-0842-7fa3-a626-459e980ce819'
 os.environ.update(
-    DATABASE_URL='sqlite:///' + str(work / 'ui.db'),
+    # 복구 리허설(tools/restore_rehearsal.sh)은 UI_DATABASE_URL 로 PostgreSQL 연습용 DB를 쓴다
+    DATABASE_URL=os.environ.get('UI_DATABASE_URL') or 'sqlite:///' + str(work / 'ui.db'),
     ALLOW_SQLITE_TEST='1',
     COOKIE_SECURE='false',
     PUBLIC_ORIGIN=f'http://127.0.0.1:{port}',
