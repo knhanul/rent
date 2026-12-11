@@ -1,5 +1,5 @@
 // 세입자 대화: 대화 묶음 목록, 메신저형 보기, 직접 입력(문자·카톡·통화 메모)
-// 2단계에서 캡처 이미지 OCR 결과도 같은 화면에 표시된다(원본 이미지 연결·중복 의심 표시).
+// 캡처에서 추출해 확인·등록한 메시지도 같은 화면에 표시된다(근거 원본 이미지 링크·중복 의심 표시). AI 요약은 따로 표시.
 
 import { api } from '../api.js';
 import { S, active, cached, leaseName, list, optionValues, unitName } from '../store.js';
@@ -34,7 +34,9 @@ function convList(unitId) {
 function bubble(m) {
   const when = [m.sent_date, m.sent_time || m.time_text].filter(Boolean).join(' ') || '시각 미상';
   const cls = ['bubble', m.direction, m.dup_state === 'suspect' ? 'suspect' : ''].join(' ');
-  const source = m.file_id ? ` · <a href="/api/files/${m.file_id}/content" target="_blank" rel="noopener">원본</a>` : '';
+  const source =
+    (m.file_id ? ` · <a href="/api/files/${m.file_id}/content" target="_blank" rel="noopener">캡처 원본</a>` : '') +
+    (m.dup_state === 'suspect' ? ' · 중복 의심' : '');
   const who = m.direction === 'memo' ? '메모 · ' : m.sender_name ? esc(m.sender_name) + ' · ' : '';
   return `<div class="${cls}">${esc(m.body)}<span class="meta">${who}${esc(when)}${source}</span></div>`;
 }
@@ -57,9 +59,9 @@ export async function openConversation(id) {
     : '';
   modal(
     c.title || c.topic || '대화',
-    `<div class="card"><div class="muted">${esc(c.lease_id ? leaseName(c.lease_id) : unitName(c.unit_id))} ·${esc(lab(c.channel))}${c.topic ? ' · ' + esc(c.topic) : ''}</div>
+    `<div class="card"><div class="muted">${esc(c.lease_id ? leaseName(c.lease_id) : unitName(c.unit_id))} · ${esc(lab(c.channel))}${c.topic ? ' · ' + esc(c.topic) : ''}</div>
     ${summary}${captures}<div class="chat">${chat || '<div class="empty">메시지가 없습니다.</div>'}</div>
-    <div class="actions">${btn('정보 수정', 'conv-edit:' + id)}${btn('메시지 추가', 'conv-msg:' + id, 'primary')}</div></div>`,
+    <div class="actions">${btn('정보 수정', 'conv-edit:' + id)}${S.D.ai?.configured && c.messages.length ? btn('AI 요약', 'conv-sum:' + id) : ''}${btn('메시지 추가', 'conv-msg:' + id, 'primary')}</div></div>`,
   );
   return c;
 }
@@ -97,6 +99,18 @@ addRoomTab({ key: 'messages', label: '대화', render: convList, load });
 
 Object.assign(actions, {
   conv: (k) => openConversation(Number(k)),
+  'conv-sum': async (k, z, el) => {
+    el.disabled = true;
+    el.textContent = '요약 중…';
+    try {
+      await api('/conversations/' + k + '/summarize', 'POST');
+    } finally {
+      el.disabled = false;
+    }
+    await refresh();
+    await openConversation(Number(k));
+    toast('AI 요약을 저장했습니다. 원문 메시지는 바뀌지 않습니다.');
+  },
   'conv-new': (k) => {
     const unitId = Number(k) || null;
     form(

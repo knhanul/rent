@@ -8,6 +8,7 @@ import { $, btn, card, close, empty, field, fieldHtml, form, toast } from '../ui
 import { esc, fmt, lab, today } from '../util.js';
 import { pickFiles, uploadSummary, uploadToBatch } from '../upload.js';
 import { actions, go, pages, render, show } from '../view.js';
+import { analysisPending, confirmedMessages, loadReview, reviewSection, setRerender } from './review.js';
 
 // [유형, 이름, 호실 필수] — 서버 intake.DOC_TYPES 와 같은 목록
 export const DOC_TYPES = [
@@ -23,7 +24,15 @@ export const DOC_TYPES = [
 ];
 export const docLabel = (t) => DOC_TYPES.find((d) => d[0] === t)?.[1] || '유형 미지정';
 const needsUnit = (t) => DOC_TYPES.find((d) => d[0] === t)?.[2] ?? true;
-const STATUS = { needs_info: ['정보 필요', 'warn'], held: ['등록 대기', 'good'], done: ['등록 완료', ''] };
+const STATUS = {
+  needs_info: ['정보 필요', 'warn'],
+  held: ['등록 대기', 'good'],
+  queued: ['분석 대기', 'warn'],
+  analyzing: ['분석 중', 'warn'],
+  review: ['확인 필요', 'good'],
+  failed: ['분석 실패', 'bad'],
+  done: ['등록 완료', ''],
+};
 const SOURCE = { share: '공유', inbox: '수집함', room: '호실 화면' };
 // 등록 뒤 돌아갈 호실 탭
 const TAB_FOR = { room_photo: 'photos', contract: 'photos', other: 'photos', conversation: 'messages', meter_electric: 'utilities', meter_gas: 'utilities', repair: 'tasks' };
@@ -195,7 +204,7 @@ function optionFields(b) {
 }
 
 const TYPE_NOTICE = {
-  conversation: '캡처 이미지는 대화에 원본으로 연결됩니다. 글자 자동 추출(AI)은 다음 단계에서 추가됩니다.',
+  conversation: '캡처 이미지는 대화에 원본으로 연결됩니다. 아래 \'대화 내용\'에서 AI로 글자를 추출하거나 직접 입력한 뒤, 확인한 메시지만 등록됩니다.',
   contract: '관련 계약을 고르면 계약에 연결됩니다.',
   bank: '지금은 원본만 보관합니다. 입출금 자동 인식은 이후 단계에서 추가됩니다.',
   bill: '지금은 원본만 보관합니다. 고지서 자동 인식은 이후 단계에서 추가됩니다.',
@@ -225,7 +234,7 @@ function batchPage() {
   }
   const [st, cls] = STATUS[b.status] || [lab(b.status), ''];
   return `${back}<div class="card sticky">${summaryLine(b)}<span class="badge ${cls}">${esc(st)}</span></div>
-    ${itemsSection(b)}${typeSection(b)}${roomSection(b)}${leaseSection(b)}${optionSection(b)}
+    ${itemsSection(b)}${typeSection(b)}${roomSection(b)}${leaseSection(b)}${optionSection(b)}${reviewSection(b)}
     <div class="formfoot batchfoot">${btn('버리기', 'b-discard', 'quiet danger')}${btn('임시 보관', 'b-hold')}${btn('등록', 'b-register', 'primary')}</div>`;
 }
 
@@ -233,6 +242,7 @@ async function loadBatch() {
   const b = await api('/intake/batches/' + S.batchId);
   S.cache[batchKey()] = b;
   if (b.doc_type === 'conversation' && b.unit_id) S.cache['convs:' + b.unit_id] = await api('/conversations?unit_id=' + b.unit_id);
+  await loadReview(b);
 }
 
 // 화면의 입력값(유형별 설정)을 모은다. conversation_id 는 묶음 자체의 값.
@@ -261,6 +271,15 @@ async function patch(values) {
   render();
   return saved;
 }
+
+// 서버에 저장하지 않고 다시 그릴 때, 입력 중인 등록 정보를 화면 상태에 옮겨 둔다.
+function keepInputs() {
+  const opts = collect();
+  S.cache[batchKey()].options = opts.options;
+  if ('conversation_id' in opts) S.cache[batchKey()].conversation_id = opts.conversation_id;
+  render();
+}
+setRerender(keepInputs);
 
 export async function openBatch(id) {
   S.page = 'batch';
@@ -333,10 +352,7 @@ Object.assign(actions, {
     const id = Number(k);
     if (S.sel.has(id)) S.sel.delete(id);
     else S.sel.add(id);
-    const opts = collect(); // 다시 그려도 입력값 유지
-    S.cache[batchKey()].options = opts.options;
-    if ('conversation_id' in opts) S.cache[batchKey()].conversation_id = opts.conversation_id;
-    render();
+    keepInputs();
   },
   'b-move': async (k, z) => {
     const ids = current().items.map((it) => it.id);
@@ -378,11 +394,24 @@ Object.assign(actions, {
     if (b.source === 'room' && b.unit_id) return actions.room(b.unit_id);
     return go('inbox');
   },
+  'b-analyze': async () => {
+    await patch({});
+    const r = await api(`/intake/batches/${S.batchId}/analyze`, 'POST');
+    toast(`글자 추출을 시작했습니다 (${r.created}장${r.reused ? `, ${r.reused}장은 이전 결과 재사용` : ''}).`);
+    await show();
+  },
   'b-register': async () => {
     const b = await patch({});
-    const r = await api(`/intake/batches/${S.batchId}/register`, 'POST', {});
+    const body = {};
+    if (b.doc_type === 'conversation') {
+      if (analysisPending(b) && !confirm('글자 추출이 아직 끝나지 않았습니다. 지금 등록하면 추출 결과 없이 캡처만 대화에 연결됩니다. 등록할까요?')) return;
+      body.messages = confirmedMessages();
+    }
+    const r = await api(`/intake/batches/${S.batchId}/register`, 'POST', body);
     prefs.remember(b.unit_id, b.doc_type, b.options);
-    toast(`${docLabel(b.doc_type)} ${r.files.length}개를 ${b.unit_id ? unitName(b.unit_id) : '건물 자료'}에 등록했습니다.`);
+    const msgs = r.messages ? ` (메시지 ${r.messages}개)` : '';
+    toast(`${docLabel(b.doc_type)} ${r.files.length}개${msgs}를 ${b.unit_id ? unitName(b.unit_id) : '건물 자료'}에 등록했습니다.`);
+    S.rv = null;
     if (b.source === 'room' && b.unit_id) {
       await actions.room(b.unit_id);
       return actions.tab(TAB_FOR[b.doc_type] || 'photos');

@@ -60,6 +60,21 @@ sudo /srv/rent/deploy.sh <커밋>
 `curl -fsS https://rent.nuni.co.kr/healthz`
 `curl -fsSI https://rent.nuni.co.kr/sw.js` · `curl -fsS https://rent.nuni.co.kr/manifest.webmanifest` (v0.6 1단계부터)
 
+## AI(Gemini) 설정 (v0.6 2단계부터)
+- `/srv/rent/.env` 에 추가(키는 Google AI Studio에서 발급, **유료 등급 권장** — 무료 등급은 요청 한도가 낮고 입력 데이터 이용 조건이 다르므로 Google 약관을 확인):
+  ```dotenv
+  GEMINI_API_KEY=<키>
+  GEMINI_MODEL=            # 비우면 gemini-flash-latest. 고정하려면 정확한 모델 이름
+  GEMINI_PRICE_IN=1.5      # 공식 가격표의 100만 토큰당 입력 단가(달러)
+  GEMINI_PRICE_OUT=7.5     # 출력 단가(생각 토큰 포함)
+  AI_MONTHLY_LIMIT_USD=10  # 월 추정 비용 한도
+  ```
+  → `cd /srv/rent && sudo APP_REV=$(cat CURRENT) docker compose up -d --no-build --force-recreate rent`
+- 확인: 더보기 → **AI 설정·사용량** → '키 설정됨', '작업 처리기 동작 중' → **연결 테스트**. 404면 모델 이름, 401/403이면 키를 확인.
+- 컨테이너에서 `generativelanguage.googleapis.com`(HTTPS)으로 나가는 연결이 필요하다.
+- AI 작업은 앱 안의 스레드 하나가 처리한다. uvicorn 작업자(worker)를 여러 개로 늘려도 작업이 겹치지 않게 되어 있지만, 지금처럼 1개를 권장.
+- 키를 지우거나 한도에 도달하면 AI 버튼만 막히고, 캡처 연결·직접 입력·기존 업무는 그대로 된다.
+
 ## 스마트폰 앱 설치와 공유 (v0.6 1단계부터)
 - 갤럭시 크롬에서 https://rent.nuni.co.kr 로그인 → 더보기의 **앱 설치**(없으면 크롬 메뉴 ⋮ → **홈 화면에 추가** / **앱 설치**). 두 사람 모두 각자 폰에서.
 - 설치하면 갤러리·카카오톡 사진·캡처의 **공유** 메뉴에 '누니렌트'가 나온다. 공유하면 앱이 열리면서 수집함에 묶음이 생기고, 유형·호실을 골라 등록한다. 공유 메뉴에 안 보이면 앱을 지웠다가 다시 설치(공유 대상은 설치할 때 등록됨).

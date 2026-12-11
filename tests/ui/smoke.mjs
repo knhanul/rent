@@ -12,6 +12,10 @@ const token = readFileSync(work + '/token', 'utf8').trim();
 const shots = process.env.SHOTS || '';
 
 const browser = await chromium.launch();
+process.on('unhandledRejection', async (e) => {
+  console.error('UI 점검 중단:', e.message.split('\n')[0], '| 마지막 알림:', await page.locator('#toast').textContent().catch(() => ''));
+  process.exit(1);
+});
 const ctx = await browser.newContext({ ...devices['Galaxy S9+'] });
 await ctx.addCookies([{ name: 'rent_session', value: token, url: base }]);
 const page = await ctx.newPage();
@@ -37,7 +41,7 @@ const act = (action) =>
 await page.goto(base + '/');
 await page.waitForSelector('.stats');
 await snap('home');
-for (const p of ['rooms', 'inbox', 'files', 'renewals', 'payments', 'more', 'tenants', 'leases', 'transactions', 'settlements', 'tasks', 'messages', 'history', 'options', 'import']) {
+for (const p of ['rooms', 'inbox', 'files', 'renewals', 'payments', 'more', 'tenants', 'leases', 'transactions', 'settlements', 'tasks', 'messages', 'history', 'options', 'import', 'ai']) {
   await act('nav:' + p);
   await settle();
   const h1 = await page.locator('h1').first().textContent();
@@ -135,6 +139,48 @@ if (photos302 !== 3) errors.push('expected 3 files on 302 (reused file must not 
 await act('nav:files');
 await page.waitForSelector('.photos .photo');
 await snap('files');
+// ── 2단계: 대화 캡처 2장 → AI 글자 추출(가짜 Gemini) → 확인·수정 → 등록 ──
+await act('nav:inbox');
+await page.waitForSelector('[data-action="inbox-pick:album"]');
+await pick(() => click('[data-action="inbox-pick:album"]'), ['upload2.jpg', 'upload3.jpg']);
+await tileCount(2);
+await click('[data-action="b-type:conversation"]');
+await page.waitForSelector('[data-action="b-type:conversation"].on');
+await click('.floorrow button:has-text("301")');
+await page.waitForSelector('.floorrow button.on:has-text("301")');
+await page.fill('#field-title', '캡처 대화 점검');
+await click('[data-action="b-analyze"]');
+await page.waitForSelector('.chat.review .bubble', { timeout: 15000 });
+const reviewed = await page.locator('.chat.review .bubble').count();
+if (reviewed !== 5) errors.push('expected 5 reviewed messages, got ' + reviewed);
+if (!(await page.locator('.chat.review .bubble.suspect').count())) errors.push('short overlap should be flagged suspect');
+if (!(await page.locator('.notice.warnbox').count())) errors.push('room mismatch warning missing');
+if ((await page.inputValue('#field-title')) !== '캡처 대화 점검') errors.push('title lost after analysis');
+await snap('review');
+await click('.chat.review .bubble.suspect [data-action^="rv-inc:"]');
+await page.waitForSelector('.chat.review .bubble.off');
+await click('.chat.review .bubble:last-child [data-action^="rv-edit:"]');
+await page.fill('#field-body', '감사합니다!!');
+await click('#dialogform button[type=submit]');
+await page.waitForSelector('.chat.review .bubble:has-text("감사합니다!!")');
+await click('[data-action="b-register"]');
+await page.waitForSelector('[data-action="inbox-pick:album"]');
+await act('nav:messages');
+await page.waitForSelector('.convrow:has-text("캡처 대화 점검")');
+await click('.convrow:has-text("캡처 대화 점검") button');
+await page.waitForSelector('.chat .bubble:has-text("감사합니다!!")');
+const saved = await page.locator('#modal .chat .bubble').count();
+if (saved !== 4) errors.push('expected 4 saved messages (1 excluded), got ' + saved);
+if ((await page.locator('#modal .captures img').count()) !== 2) errors.push('capture thumbnails missing');
+await click('[data-action^="conv-sum:"]');
+await page.waitForSelector('.summary:has-text("AI 요약")');
+await snap('conversation-ai');
+await click('#modal [data-action=close]');
+await act('nav:ai');
+await page.waitForSelector('[data-action="ai-test"]');
+await click('[data-action="ai-test"]');
+await page.waitForSelector('#toast:has-text("연결 성공")');
+await snap('ai-settings');
 // ── PWA: 서비스워커 등록 → 공유 받기(share_target) → 수집함 묶음 ──
 await page.goto(base + '/');
 await page.waitForSelector('.stats');

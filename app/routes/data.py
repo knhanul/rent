@@ -37,6 +37,7 @@ from ..db import (
     utility_bills,
 )
 
+from ..services import gemini
 router = APIRouter()
 
 BOOTSTRAP = [
@@ -56,6 +57,7 @@ def data(s=Depends(conn), u=Depends(auth)):
     d['options'] = rows(s, select(options).order_by(options.c.kind, options.c.position, options.c.id))
     d['users'] = active_users(s)
     d['version'] = APP_VERSION
+    d['ai'] = dict(configured=gemini.configured(), model=gemini.settings()['model'])
     d['intake_open'] = s.execute(
         select(func.count()).where(intake_batches.c.status != 'done')
     ).scalar_one()

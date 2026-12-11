@@ -986,3 +986,36 @@ button.danger {
 .batchfoot button {
   white-space: nowrap;
 }
+
+/* ── v0.6 2단계: 글자 추출 확인 ─────────────────────────── */
+.chat.review {
+  max-height: none;
+}
+.chat .day a {
+  color: var(--accent);
+}
+.bubble.off {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+.bubble .why {
+  display: block;
+  margin-top: 3px;
+  font-size: 0.72rem;
+  color: #9a6700;
+}
+.bubbleacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.bubbleacts button {
+  padding: 4px 8px;
+  font-size: 0.75rem;
+}
+.notice.warnbox {
+  background: #fff4d6;
+  border-color: #f2d48a;
+  color: #6b4e00;
+}

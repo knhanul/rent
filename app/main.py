@@ -1,6 +1,7 @@
 """NUNI RENT 웹 앱 진입점: 보안 헤더, 라우터 연결, 정적 파일."""
 import hashlib
 import json
+from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -10,9 +11,23 @@ from sqlalchemy.exc import IntegrityError
 
 from .config import APP_VERSION, ORIGIN, ROOT, TODAY  # noqa: F401  (TODAY: 테스트에서 사용)
 from .core import conn
-from .routes import auth, conversations, data, files, importer, intake, ledger
+import os
 
-app = FastAPI(title='NUNI RENT', version=APP_VERSION, docs_url=None, redoc_url=None)
+from .routes import ai as ai_routes
+from .routes import auth, conversations, data, files, importer, intake, ledger
+from .services import ai
+
+@asynccontextmanager
+async def lifespan(app):
+    # AI 작업 처리기(백그라운드 스레드 1개). 테스트는 AI_WORKER=0 으로 끄고 ai.run_pending()을 직접 부른다.
+    if os.getenv('AI_WORKER', '1') != '0':
+        ai.WORKER.start()
+    yield
+    ai.WORKER.stop = True
+    ai.WORKER.wake()
+
+
+app = FastAPI(title='NUNI RENT', version=APP_VERSION, docs_url=None, redoc_url=None, lifespan=lifespan)
 
 CSP = (
     "default-src 'self'; img-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; "
@@ -53,8 +68,9 @@ def healthz(s=Depends(conn)):
     return {'ok': True, 'version': APP_VERSION}
 
 
-for module in (auth, data, ledger, files, conversations, importer, intake):
+for module in (auth, data, ledger, files, conversations, importer, intake, ai_routes):
     app.include_router(module.router)
+
 
 
 # ── PWA ─────────────────────────────────────────────────

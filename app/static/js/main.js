@@ -21,6 +21,7 @@ import './pages/more.js';
 import './pages/importer.js';
 import './pages/inbox.js';
 import './pages/files.js';
+import './pages/aisettings.js';
 
 // data-action="동작:값:값" → actions[동작](값, 값, 버튼)
 document.addEventListener('click', async (e) => {

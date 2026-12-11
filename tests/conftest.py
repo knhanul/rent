@@ -30,6 +30,8 @@ os.environ.update(
     NUNI_ID_CLIENT_ID='nuni-rent-web',
     NUNI_ID_CLIENT_SECRET='test-secret',
     RENT_ALLOWED_NUNI_SUBS=SUB_A + ',' + SUB_B,
+    AI_WORKER='0',  # AI 작업은 테스트에서 ai.run_pending()으로 직접 처리
+    GEMINI_API_KEY='',
 )
 
 from fastapi.testclient import TestClient  # noqa: E402

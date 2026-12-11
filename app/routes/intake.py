@@ -27,8 +27,9 @@ from ..db import (
     units,
     utilities,
 )
-from ..services import storage
+from ..services import ai, storage
 from ..services.links import link
+from .conversations import add_message
 
 router = APIRouter()
 
@@ -97,8 +98,10 @@ def item_count(s, batch_id):
 
 def status_for(b, count):
     """정보가 모자라면 '등록 정보 확인 필요', 다 있으면 '임시 보관'(등록 대기)."""
-    if b.get('status') in ('done', 'queued', 'analyzing', 'review', 'failed'):
-        return b['status']
+    if b.get('status') == 'done':
+        return 'done'
+    if b.get('status') in ai.AI_BATCH_STATES and b.get('doc_type') == 'conversation':
+        return b['status']  # AI 분석 단계는 작업 상태가 정한다(ai.refresh_batch)
     needs_unit = DOC_TYPES.get(b.get('doc_type') or '', ('', True))[1]
     if not b.get('doc_type') or (needs_unit and not b.get('unit_id')) or (count == 0 and not b.get('shared_text')):
         return 'needs_info'
@@ -312,6 +315,48 @@ def discard(id: int, s=Depends(conn), u=Depends(auth)):
     return {'ok': True}
 
 
+# ── AI 글자 추출 (대화 캡처) ─────────────────────────────────────
+@router.post('/api/intake/batches/{id}/analyze')
+def analyze(id: int, s=Depends(conn), u=Depends(auth)):
+    b = load_batch(s, id, lock=True)
+    if b['doc_type'] != 'conversation':
+        fail('글자 추출은 자료 유형이 대화일 때만 쓸 수 있습니다.')
+    ai.ensure_available(s, fail)
+    r = ai.enqueue_conversation(s, b, u['id'])
+    if not r['created'] and not r['reused'] and not ai.latest_jobs(s, id):
+        fail('분석할 이미지가 없습니다.')
+    record(s, u, 'intake_batches', id, 'analyze', f"AI 글자 추출 요청 ({r['created']}장, 재사용 {r['reused']}장)", b['unit_id'])
+    s.commit()
+    ai.WORKER.wake()
+    return r
+
+
+@router.get('/api/intake/batches/{id}/review')
+def review(id: int, s=Depends(conn), u=Depends(auth)):
+    return ai.review(s, one(s, intake_batches, id))
+
+
+def checked_messages(v, file_ids):
+    if v is None:
+        return []
+    if not isinstance(v, list) or len(v) > 2000:
+        fail('메시지 목록 형식이 올바르지 않습니다.')
+    out = []
+    for m in v:
+        if not isinstance(m, dict) or not isinstance(m.get('body'), str) or not m['body'].strip():
+            fail('비어 있는 메시지가 있습니다. 빼거나 내용을 입력하세요.')
+        fid = m.get('file_id')
+        if fid is not None and fid not in file_ids:
+            fail('메시지의 근거 이미지가 이 묶음에 없습니다.')
+        dup = m.get('dup_state') or 'ok'
+        if dup not in ('ok', 'suspect'):
+            fail('중복 표시 값을 확인하세요.')
+        out.append(dict(direction=m.get('direction'), body=m['body'][:20000], sent_date=m.get('sent_date') or None,
+                        sent_time=m.get('sent_time') or None, time_text=(m.get('time_text') or '')[:60],
+                        sender_name=(m.get('sender_name') or '')[:120], file_id=fid, dup_state=dup))
+    return out
+
+
 # ── 등록 ───────────────────────────────────────────────────
 def opt(o, key, default=''):
     v = o.get(key)
@@ -347,7 +392,7 @@ def register(id: int, v: dict, s=Depends(conn), u=Depends(auth)):
     if doc_type == 'conversation':
         conv_id = b['conversation_id']
         if not conv_id:
-            channel = opt(o, 'channel', 'kakao')
+            channel = opt(o, 'channel') or 'kakao'
             if channel not in ('sms', 'kakao', 'call', 'other'):
                 fail('채널을 확인하세요.')
             conv_id = add(
@@ -356,14 +401,19 @@ def register(id: int, v: dict, s=Depends(conn), u=Depends(auth)):
                 dict(unit_id=unit_id, lease_id=lease_id, channel=channel, topic=opt(o, 'topic')[:80],
                      title=opt(o, 'title')[:200], counterpart=opt(o, 'counterpart')[:120], user_id=u['id']),
             )
+        conv = one(s, conversations, conv_id, True)
+        # 확인 화면에서 사용자가 확정한 메시지(AI 추출 결과를 고친 것 포함)만 기록한다.
+        confirmed = checked_messages(v.get('messages'), {it['file_id'] for it in its})
+        for m in confirmed:
+            add_message(s, u, conv, m, origin='ocr' if m.get('file_id') else 'manual', file_id=m.get('file_id'),
+                        dup_state=m['dup_state'])
         if b['shared_text']:
-            last = s.execute(select(func.max(conversation_messages.c.seq)).where(conversation_messages.c.conversation_id == conv_id)).scalar() or 0
-            direction = opt(o, 'text_direction', 'in')
+            direction = opt(o, 'text_direction') or 'in'
             if direction not in ('in', 'out', 'memo'):
                 fail('공유 텍스트의 구분을 확인하세요.')
-            add(s, conversation_messages, dict(conversation_id=conv_id, seq=last + 1000, direction=direction,
-                                               sent_date=TODAY(), body=b['shared_text'], origin='manual', user_id=u['id']))
+            add_message(s, u, conv, dict(direction=direction, sent_date=str(TODAY()), body=b['shared_text']))
         result['conversation_id'] = conv_id
+        result['messages'] = len(confirmed)
         target = ('conversation', conv_id, 'capture')
 
     elif doc_type in ('meter_electric', 'meter_gas'):

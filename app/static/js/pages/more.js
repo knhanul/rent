@@ -19,6 +19,7 @@ const MENU = [
   ['messages', '세입자 대화'],
   ['history', '변경 이력'],
   ['options', '선택지 관리'],
+  ['ai', 'AI 설정·사용량'],
   ['import', '엑셀 가져오기'],
 ];
 const OPTION_KINDS = ['photo_category', 'photo_purpose', 'topic'];

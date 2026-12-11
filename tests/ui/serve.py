@@ -60,5 +60,42 @@ with db.Session.begin() as s:
 for i, rgb in enumerate([(200, 80, 80), (80, 200, 80), (80, 80, 200)], 1):
     Image.new('RGB', (240, 320), rgb).save(work / f'upload{i}.jpg', 'JPEG')
 (work / 'token').write_text(token)
+
+# Gemini 대신 정해진 응답(실제 외부 호출 없음). 작업 처리기 스레드는 실제로 돈다.
+import json  # noqa: E402
+
+from app.services import gemini  # noqa: E402
+
+os.environ['GEMINI_API_KEY'] = 'ui-fake-key'
+os.environ['GEMINI_MODEL'] = 'gemini-ui-fake'
+_n = {'img': 0}
+
+
+def fake_post(url, body, headers, timeout):
+    req = json.loads(body)
+    parts = req['contents'][0]['parts']
+    if any('inline_data' in x for x in parts):
+        _n['img'] += 1
+        # 1번: 앞부분 + 짧은 '네'(시각 없음) / 2번: '네'부터 시작 → 코드가 겹침을 확신하지 못해 '중복 의심'
+        if _n['img'] % 2:
+            msgs = [
+                dict(side='left', text='302호인데요 보일러가 안 켜져요', sender_name='김세입', time_text='오후 3:01', date_text='2026년 12월 3일 수요일'),
+                dict(side='right', text='내일 오전에 기사님 보낼게요', time_text='오후 3:05', date_text='2026년 12월 3일 수요일'),
+                dict(side='left', text='네', date_text='2026년 12월 3일 수요일'),
+            ]
+        else:
+            msgs = [dict(side='left', text='네', date_text='2026년 12월 3일 수요일'),
+                    dict(side='left', text='감사합니다', time_text='오후 3:06', date_text='2026년 12월 3일 수요일')]
+        out = {'chat_title': '김세입', 'room_mentions': ['302호'] if _n['img'] % 2 else [], 'messages': msgs}
+    elif '연결 확인' in parts[0]['text']:
+        out = 'OK'
+    else:
+        out = {'title': '보일러 수리 요청', 'summary': '세입자가 보일러 고장을 알렸고 관리자가 다음 날 오전 기사 방문을 안내함.'}
+    text = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
+    return 200, json.dumps({'candidates': [{'content': {'parts': [{'text': text}]}}],
+                            'usageMetadata': {'promptTokenCount': 1200, 'candidatesTokenCount': 300}})
+
+
+gemini._post = fake_post
 print('ready', flush=True)
 uvicorn.run('app.main:app', host='127.0.0.1', port=port, log_level='warning')

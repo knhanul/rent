@@ -1,6 +1,6 @@
 """세입자 대화 묶음과 개별 메시지.
 
-0단계: 직접 입력(문자·카톡·통화 메모). 2단계에서 캡처 OCR 결과도 같은 구조로 저장한다.
+직접 입력(문자·카톡·통화 메모)과 캡처 글자 추출(origin='ocr', 근거 이미지 file_id) 결과를 같은 구조로 저장한다.
 메시지 원문은 수정하지 않고, 요약은 별도 필드에 보관한다.
 """
 from fastapi import APIRouter, Depends
@@ -9,6 +9,8 @@ from sqlalchemy import func, select, update
 from ..core import add, auth, clean, conn, fail, one, record, rows
 from ..db import conversation_messages as msgs
 from ..db import conversations, leases, links, now, units
+from ..services import ai
+from ..services.gemini import AIError
 
 router = APIRouter()
 
@@ -31,16 +33,19 @@ def check_conversation(s, x):
             x['unit_id'] = lease['unit_id']
 
 
-def add_message(s, u, conv, v):
+def add_message(s, u, conv, v, origin='manual', file_id=None, dup_state='ok'):
+    """메시지 1개 추가(본문은 받은 그대로). conv 는 같은 요청 안에서 여러 번 쓸 수 있게 최근 날짜를 갱신해 둔다."""
     m = clean(msgs, 'direction sent_date sent_time time_text sender_name body', v)
     if m.get('direction') not in DIRECTIONS:
         fail('구분(수신·발신·메모)을 확인하세요.')
     if not m.get('body'):
         fail('대화 내용을 입력하세요.')
     last = s.execute(select(func.max(msgs.c.seq)).where(msgs.c.conversation_id == conv['id'])).scalar() or 0
-    id = add(s, msgs, dict(m, conversation_id=conv['id'], seq=last + SEQ_GAP, origin='manual', user_id=u['id']))
+    id = add(s, msgs, dict(m, conversation_id=conv['id'], seq=last + SEQ_GAP, origin=origin, file_id=file_id,
+                           dup_state=dup_state, user_id=u['id']))
     if m.get('sent_date') and (not conv['last_message_date'] or m['sent_date'] > conv['last_message_date']):
         s.execute(update(conversations).where(conversations.c.id == conv['id']).values(last_message_date=m['sent_date']))
+        conv['last_message_date'] = m['sent_date']
     return id
 
 
@@ -115,6 +120,20 @@ def edit_conversation(id: int, v: dict, s=Depends(conn), u=Depends(auth)):
     record(s, u, 'conversations', id, 'update', '대화 정보 수정', merged['unit_id'],
            {'before': {k: old.get(k) for k in x}, 'after': x})
     return {'ok': True}
+
+
+@router.post('/api/conversations/{id}/summarize')
+def summarize(id: int, s=Depends(conn), u=Depends(auth)):
+    """AI 요약(텍스트만 전송). 결과는 'AI 요약'으로 따로 표시되고, 제목이 비어 있을 때만 제목도 채운다."""
+    conv = one(s, conversations, id, True)
+    ai.ensure_available(s, fail)
+    try:
+        r = ai.summarize(s, id, u['id'])
+    except AIError as e:
+        s.commit()  # 실패 기록(사용량)은 남긴다
+        fail(str(e), 502)
+    record(s, u, 'conversations', id, 'summary', 'AI 요약 생성', conv['unit_id'])
+    return r
 
 
 @router.post('/api/conversations/{id}/messages')
