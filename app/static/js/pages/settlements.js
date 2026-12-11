@@ -25,6 +25,29 @@ function settlementList(unitId) {
   return card('입퇴실 보증금 정산', body, btn('정산 작성', 'settle:' + (unitId || ''), 'primary'));
 }
 
+// 계약에 연결된 입주·퇴실 검침으로 사용량을 보여 준다(요금 계산은 사용자가 고지서 기준으로 직접)
+export function meterSummary(leaseId) {
+  const l = lease(leaseId);
+  if (!l) return '';
+  const lines = list('utilities')
+    .filter((u) => u.unit_id === l.unit_id)
+    .map((u) => {
+      const rs = list('readings').filter((r) => r.utility_id === u.id && r.lease_id === l.id);
+      const pick = (k) => rs.filter((r) => r.kind === k).sort((a, b) => (a.reading_date < b.reading_date ? 1 : -1))[0];
+      const a = pick('move_in');
+      const b = pick('move_out');
+      if (!a && !b) return null;
+      const n = (r) => Number(String(r.value).replace(/,/g, ''));
+      const used = a && b && !isNaN(n(a)) && !isNaN(n(b)) ? Math.round((n(b) - n(a)) * 1000) / 1000 : null;
+      const lb = (b || a).unit_label ? ' ' + (b || a).unit_label : '';
+      return `${lab(u.kind)}${u.customer_no ? ' (' + u.customer_no + ')' : ''}: 입주 ${a ? a.value + ' (' + a.reading_date + ')' : '미등록'} → 퇴실 ${b ? b.value + ' (' + b.reading_date + ')' : '미등록'}${used != null ? ' · 사용 ' + used + lb : ''}`;
+    })
+    .filter(Boolean);
+  return lines.length
+    ? '계량기 검침 — ' + lines.join(' / ')
+    : '이 계약에 연결된 입주·퇴실 검침이 없습니다. 공과금 탭에서 검침 구분과 관련 계약을 지정해 등록하세요.';
+}
+
 const unpaidOf = (leaseId) =>
   list('charges')
     .filter((c) => c.lease_id === leaseId)
@@ -65,7 +88,7 @@ function openSettlement(unitId) {
           (i) => i.amount > 0,
         ),
       }),
-    '<div class="notice full">공제 항목의 계약상 근거를 확인하세요. 초안 저장 후 정산서에서 반환액을 확인합니다. 송금은 직접 진행합니다.</div><div id="settle-preview" class="notice full"></div>',
+    '<div class="notice full">공제 항목의 계약상 근거를 확인하세요. 초안 저장 후 정산서에서 반환액을 확인합니다. 송금은 직접 진행합니다.</div><div id="settle-meters" class="notice full"></div><div id="settle-preview" class="notice full"></div>',
   );
   const f = $('#dialogform');
   function calc() {
@@ -81,9 +104,11 @@ function openSettlement(unitId) {
       f.elements.deposit.value = picked?.deposit ?? '';
       f.elements.daily_rent.value = amount(picked) ?? '';
       f.elements.item1.value = picked ? unpaidOf(picked.id) : 0;
+      $('#settle-meters').textContent = meterSummary(picked?.id);
     }
     calc();
   });
+  $('#settle-meters').textContent = meterSummary(l?.id);
   calc();
 }
 
@@ -97,7 +122,7 @@ function settlementView(id) {
   modal(
     '보증금 정산서',
     `<section class="card" id="receipt"><h2>${esc(leaseName(s.lease_id))}</h2><p>퇴실일 ${fmt(s.move_date)} · ${lab(s.status)}</p>
-    ${table(['항목', '금액'], lines)}<p class="break">${esc(s.note)}</p>
+    ${table(['항목', '금액'], lines)}<p class="muted break">${esc(meterSummary(s.lease_id))}</p><p class="break">${esc(s.note)}</p>
     <div class="muted">정산 확정은 실제 송금 완료를 의미하지 않습니다.</div><div class="actions">${btn('인쇄 / PDF 저장', 'printreceipt')}</div></section>`,
   );
 }

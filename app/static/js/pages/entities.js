@@ -15,6 +15,7 @@ export const names = {
   transactions: '은행 거래',
   utilities: '공과금',
   readings: '검침',
+  utility_bills: '공과금 고지서',
   tasks: '시설·업무',
 };
 
@@ -81,6 +82,23 @@ export function fields(k) {
         f('unit_label', '단위 (kWh, m³)'),
         f('kind', '검침 구분', 'select', choices(['regular', 'move_in', 'move_out', 'replaced', 'reset'])),
         f('lease_id', '관련 계약 (입주·퇴실)', 'select', le),
+        f('note', '비고', 'textarea'),
+      ],
+      utility_bills: [
+        f('utility_id', '공과금', 'select', opts('utilities', (u) => `${unitName(u.unit_id)} ${lab(u.kind)} ${u.customer_no || ''}`), true),
+        f('period_start', '청구 기간 시작', 'date'),
+        f('period_end', '청구 기간 끝', 'date'),
+        f('amount', '청구 금액', 'number'),
+        f('due_date', '납부 기한', 'date'),
+        f('paid_on', '납부일', 'date'),
+        f(
+          'transaction_id',
+          '납부한 출금 거래 (증빙)',
+          'select',
+          list('transactions')
+            .filter((t) => t.direction === 'out')
+            .map((t) => [t.id, `${t.date} ${money(t.amount)} ${t.payer || ''}`]),
+        ),
         f('note', '비고', 'textarea'),
       ],
       tasks: [

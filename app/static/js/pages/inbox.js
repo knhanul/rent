@@ -8,7 +8,7 @@ import { $, btn, card, close, empty, field, fieldHtml, form, toast } from '../ui
 import { esc, fmt, lab, today } from '../util.js';
 import { pickFiles, uploadSummary, uploadToBatch } from '../upload.js';
 import { actions, go, pages, render, show } from '../view.js';
-import { analysisPending, confirmedMessages, loadReview, reviewSection, setRerender } from './review.js';
+import { analysisPending, confirmedMessages, extractSection, loadReview, reviewSection, setRerender } from './review.js';
 
 // [유형, 이름, 호실 필수] — 서버 intake.DOC_TYPES 와 같은 목록
 export const DOC_TYPES = [
@@ -35,7 +35,7 @@ const STATUS = {
 };
 const SOURCE = { share: '공유', inbox: '수집함', room: '호실 화면' };
 // 등록 뒤 돌아갈 호실 탭
-const TAB_FOR = { room_photo: 'photos', contract: 'photos', other: 'photos', conversation: 'messages', meter_electric: 'utilities', meter_gas: 'utilities', repair: 'tasks' };
+const TAB_FOR = { room_photo: 'photos', contract: 'photos', other: 'photos', conversation: 'messages', meter_electric: 'utilities', meter_gas: 'utilities', bill: 'utilities', repair: 'tasks' };
 
 const batchKey = () => 'batch:' + S.batchId;
 const current = () => cached(batchKey());
@@ -185,10 +185,22 @@ function optionFields(b) {
     const us = list('utilities').filter((x) => x.unit_id === u && x.kind === kind);
     return [
       field('utility_id', '계량기', 'select', us.map((x) => [x.id, `${lab(x.kind)} ${x.meter_no || x.customer_no || ''}${x.ended_on ? ' (종료)' : ''}`])),
-      field('reading_value', '검침값 (사진을 보고 직접 입력, 비우면 사진만 등록)', 'text'),
+      field('reading_value', '검침값 (사진과 비교해 확인, 비우면 사진만 등록)', 'text'),
       field('unit_label', '단위', 'suggest', kind === 'gas' ? ['㎥'] : ['kWh']),
       field('reading_date', '검침일', 'date'),
       field('reading_kind', '검침 구분', 'select', ['regular', 'move_in', 'move_out', 'replaced', 'reset'].map((k) => [k, lab(k)])),
+      field('note', '메모', 'textarea'),
+    ];
+  }
+  if (t === 'bill') {
+    const us = list('utilities').filter((x) => !u || x.unit_id === u);
+    return [
+      field('utility_id', '공과금 (고르면 청구 내역 기록)', 'select', us.map((x) => [x.id, `${unitName(x.unit_id)} ${lab(x.kind)} ${x.customer_no || '고객번호 미등록'}${x.ended_on ? ' (종료)' : ''}`])),
+      field('period_start', '청구 기간 시작', 'date'),
+      field('period_end', '청구 기간 끝', 'date'),
+      field('amount', '청구 금액', 'number'),
+      field('due_date', '납부 기한', 'date'),
+      field('paid_on', '납부일 (이미 냈으면)', 'date'),
       field('note', '메모', 'textarea'),
     ];
   }
@@ -207,7 +219,7 @@ const TYPE_NOTICE = {
   conversation: '캡처 이미지는 대화에 원본으로 연결됩니다. 아래 \'대화 내용\'에서 AI로 글자를 추출하거나 직접 입력한 뒤, 확인한 메시지만 등록됩니다.',
   contract: '관련 계약을 고르면 계약에 연결됩니다.',
   bank: '지금은 원본만 보관합니다. 입출금 자동 인식은 이후 단계에서 추가됩니다.',
-  bill: '지금은 원본만 보관합니다. 고지서 자동 인식은 이후 단계에서 추가됩니다.',
+  bill: '공과금(고객번호)을 고르면 청구 내역(기간·금액·기한)이 기록되고, 고르지 않으면 원본만 보관합니다. 호실은 공과금 기록에서 정해집니다.',
 };
 
 function optionSection(b) {
@@ -234,7 +246,7 @@ function batchPage() {
   }
   const [st, cls] = STATUS[b.status] || [lab(b.status), ''];
   return `${back}<div class="card sticky">${summaryLine(b)}<span class="badge ${cls}">${esc(st)}</span></div>
-    ${itemsSection(b)}${typeSection(b)}${roomSection(b)}${leaseSection(b)}${optionSection(b)}${reviewSection(b)}
+    ${itemsSection(b)}${typeSection(b)}${roomSection(b)}${leaseSection(b)}${extractSection(b)}${optionSection(b)}${reviewSection(b)}
     <div class="formfoot batchfoot">${btn('버리기', 'b-discard', 'quiet danger')}${btn('임시 보관', 'b-hold')}${btn('등록', 'b-register', 'primary')}</div>`;
 }
 
@@ -334,6 +346,10 @@ Object.assign(actions, {
     const u = by('utilities', k);
     return startBatch(pickFiles(), { source: 'room', doc_type: 'meter_' + u.kind, unit_id: u.unit_id, options: { utility_id: String(u.id) } });
   },
+  quickbill: (k) => {
+    const u = by('utilities', k);
+    return startBatch(pickFiles(), { source: 'room', doc_type: 'bill', unit_id: u.unit_id, options: { utility_id: String(u.id) } });
+  },
   'b-type': (k) => patch({ doc_type: k }),
   'b-prop': (k) => {
     prefs.property = Number(k);
@@ -407,11 +423,19 @@ Object.assign(actions, {
       if (analysisPending(b) && !confirm('글자 추출이 아직 끝나지 않았습니다. 지금 등록하면 추출 결과 없이 캡처만 대화에 연결됩니다. 등록할까요?')) return;
       body.messages = confirmedMessages();
     }
-    const r = await api(`/intake/batches/${S.batchId}/register`, 'POST', body);
+    let r;
+    try {
+      r = await api(`/intake/batches/${S.batchId}/register`, 'POST', body);
+    } catch (err) {
+      // 428: 검침값 경고(직전보다 작음 등) — 사용자가 확인하면 그대로 저장
+      if (err.status !== 428 || !confirm(err.message + '\n\n확인했으면 그대로 등록할까요?')) throw err;
+      r = await api(`/intake/batches/${S.batchId}/register`, 'POST', { ...body, confirm_warnings: true });
+    }
     prefs.remember(b.unit_id, b.doc_type, b.options);
     const msgs = r.messages ? ` (메시지 ${r.messages}개)` : '';
     toast(`${docLabel(b.doc_type)} ${r.files.length}개${msgs}를 ${b.unit_id ? unitName(b.unit_id) : '건물 자료'}에 등록했습니다.`);
     S.rv = null;
+    S.D = await api('/data'); // 검침·고지서·업무 등 장부가 바뀌었을 수 있다
     if (b.source === 'room' && b.unit_id) {
       await actions.room(b.unit_id);
       return actions.tab(TAB_FOR[b.doc_type] || 'photos');

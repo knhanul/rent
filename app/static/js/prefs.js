@@ -37,7 +37,7 @@ export const prefs = {
     if (docType && options) {
       // 매번 달라지는 값(검침값·날짜·제목·메모)은 기억하지 않는다
       const keep = Object.fromEntries(
-        Object.entries(options).filter(([k, v]) => v !== '' && v != null && !['reading_value', 'reading_date', 'captured_at', 'title', 'note', 'task_title', 'task_id', 'utility_id'].includes(k)),
+        Object.entries(options).filter(([k, v]) => v !== '' && v != null && !['reading_value', 'reading_date', 'captured_at', 'title', 'note', 'task_title', 'task_id', 'utility_id', 'amount', 'period_start', 'period_end', 'due_date', 'paid_on'].includes(k)),
       );
       p.options = { ...(p.options || {}), [docType]: keep };
     }

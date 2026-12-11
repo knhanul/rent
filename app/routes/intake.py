@@ -26,8 +26,9 @@ from ..db import (
     tasks,
     units,
     utilities,
+    utility_bills,
 )
-from ..services import ai, storage
+from ..services import ai, meters, storage
 from ..services.links import link
 from .conversations import add_message
 
@@ -100,7 +101,7 @@ def status_for(b, count):
     """정보가 모자라면 '등록 정보 확인 필요', 다 있으면 '임시 보관'(등록 대기)."""
     if b.get('status') == 'done':
         return 'done'
-    if b.get('status') in ai.AI_BATCH_STATES and b.get('doc_type') == 'conversation':
+    if b.get('status') in ai.AI_BATCH_STATES and b.get('doc_type') in ai.DOC_KIND:
         return b['status']  # AI 분석 단계는 작업 상태가 정한다(ai.refresh_batch)
     needs_unit = DOC_TYPES.get(b.get('doc_type') or '', ('', True))[1]
     if not b.get('doc_type') or (needs_unit and not b.get('unit_id')) or (count == 0 and not b.get('shared_text')):
@@ -178,6 +179,8 @@ def edit_batch(id: int, v: dict, s=Depends(conn), u=Depends(auth)):
     if 'options' in v:
         x['options'] = check_options(v['options'])
     merged = {**b, **x}
+    if x.get('doc_type') and x['doc_type'] != b['doc_type']:
+        merged['status'] = None  # 유형이 바뀌면 이전 유형의 AI 상태는 무효(아래에서 새 유형의 작업으로 다시 계산)
     # 호실을 바꾸면 이전 호실의 계약·대화 선택은 무효
     if 'unit_id' in x and x['unit_id'] != b['unit_id']:
         for k in ('lease_id', 'conversation_id'):
@@ -187,6 +190,7 @@ def edit_batch(id: int, v: dict, s=Depends(conn), u=Depends(auth)):
     x['property_id'] = merged.get('property_id')
     x['status'] = status_for(merged, item_count(s, id))
     s.execute(update(intake_batches).where(intake_batches.c.id == id).values(**x, updated_at=now()))
+    ai.refresh_batch(s, id)
     return batch_view(s, one(s, intake_batches, id))
 
 
@@ -319,12 +323,12 @@ def discard(id: int, s=Depends(conn), u=Depends(auth)):
 @router.post('/api/intake/batches/{id}/analyze')
 def analyze(id: int, s=Depends(conn), u=Depends(auth)):
     b = load_batch(s, id, lock=True)
-    if b['doc_type'] != 'conversation':
-        fail('글자 추출은 자료 유형이 대화일 때만 쓸 수 있습니다.')
+    if not ai.batch_kind(b):
+        fail('AI 읽기는 대화·계량기·고지서 자료에서만 쓸 수 있습니다.')
     ai.ensure_available(s, fail)
-    r = ai.enqueue_conversation(s, b, u['id'])
-    if not r['created'] and not r['reused'] and not ai.latest_jobs(s, id):
-        fail('분석할 이미지가 없습니다.')
+    r = ai.enqueue(s, b, u['id'])
+    if not r['created'] and not r['reused'] and not ai.latest_jobs(s, id, ai.batch_kind(b)):
+        fail('분석할 파일이 없습니다(사진' + (' 또는 PDF' if ai.batch_kind(b) == 'bill' else '') + ').')
     record(s, u, 'intake_batches', id, 'analyze', f"AI 글자 추출 요청 ({r['created']}장, 재사용 {r['reused']}장)", b['unit_id'])
     s.commit()
     ai.WORKER.wake()
@@ -431,7 +435,10 @@ def register(id: int, v: dict, s=Depends(conn), u=Depends(auth)):
                            kind=opt(o, 'reading_kind') or 'regular', note=opt(o, 'note')))
             if r['kind'] not in ('regular', 'move_in', 'move_out', 'replaced', 'reset'):
                 fail('검침 구분을 확인하세요.')
-            reading_id = add(s, readings, dict(r, utility_id=utility_id, lease_id=lease_id, source='manual'))
+            meters.require_confirmed(meters.check(s, utility_id, r['value'], r['reading_date'], r['kind'], lease_id), v)
+            # AI가 읽은 값을 사용자가 그대로 확인했으면 source='ai' (AI 추출 후 사용자 확인), 아니면 직접 입력
+            read = {j['result'].get('value') for j in ai.latest_jobs(s, id, 'meter').values() if j['status'] == 'done' and j['result']}
+            reading_id = add(s, readings, dict(r, utility_id=utility_id, lease_id=lease_id, source='ai' if r['value'] in read else 'manual'))
             record(s, u, 'readings', reading_id, 'create', '검침 등록 (사진)', unit_id, r)
             result['reading_id'] = reading_id
             target = ('reading', reading_id, 'meter_photo')
@@ -452,6 +459,27 @@ def register(id: int, v: dict, s=Depends(conn), u=Depends(auth)):
 
     elif doc_type == 'contract' and lease_id:
         target = ('lease', lease_id, 'contract')
+
+    elif doc_type == 'bill' and (int_opt(o, 'utility_id') or o.get('amount') not in (None, '')):
+        # 고지서: 공과금 기록을 고르면 청구 내역을 만든다(값은 사용자가 확인한 입력란 값). 안 고르면 원본만 보관.
+        utility_id = int_opt(o, 'utility_id')
+        if not utility_id:
+            fail('고지서 내역을 기록하려면 공과금(고객번호)을 선택하세요.')
+        util = one(s, utilities, utility_id)
+        if unit_id and util['unit_id'] != unit_id:
+            fail('선택한 공과금은 다른 호실의 기록입니다.')
+        unit_id = util['unit_id']
+        lease_id = lease_id if lease_id and one(s, leases, lease_id)['unit_id'] == unit_id else None
+        bill = clean(utility_bills, 'period_start period_end amount due_date paid_on note',
+                     {k: opt(o, k) or None for k in ('period_start', 'period_end', 'amount', 'due_date', 'paid_on')} | {'note': opt(o, 'note')})
+        if bill.get('period_start') and bill.get('period_end') and bill['period_start'] > bill['period_end']:
+            fail('청구 기간을 확인하세요.')
+        if bill.get('amount') is not None and bill['amount'] < 0:
+            fail('금액을 확인하세요.')
+        bill_id = add(s, utility_bills, dict(bill, utility_id=utility_id))
+        record(s, u, 'utility_bills', bill_id, 'create', '공과금 고지서 등록', unit_id, {k: str(x) for k, x in bill.items()})
+        result['bill_id'] = bill_id
+        target = ('bill', bill_id, 'bill')
 
     is_photo = doc_type == 'room_photo'
     captured = storage.parse_captured_at(opt(o, 'captured_at')) if is_photo else None

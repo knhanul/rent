@@ -14,7 +14,7 @@ from .core import conn
 import os
 
 from .routes import ai as ai_routes
-from .routes import auth, conversations, data, files, importer, intake, ledger
+from .routes import auth, conversations, data, files, importer, intake, ledger, utilities
 from .services import ai
 
 @asynccontextmanager
@@ -68,7 +68,7 @@ def healthz(s=Depends(conn)):
     return {'ok': True, 'version': APP_VERSION}
 
 
-for module in (auth, data, ledger, files, conversations, importer, intake, ai_routes):
+for module in (auth, data, ledger, files, conversations, importer, intake, utilities, ai_routes):
     app.include_router(module.router)
 
 

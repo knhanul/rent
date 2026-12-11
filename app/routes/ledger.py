@@ -26,6 +26,8 @@ from ..db import (
     utility_bills,
 )
 
+from ..services import meters
+
 router = APIRouter()
 
 # 화면에서 수정 가능한 필드만 받는다. 이력성 테이블은 추가만 한다.
@@ -143,6 +145,9 @@ def save_entity(s, u, name, v, id=None):
             if key in patch and patch[key] != old.get(key):
                 fail('기존 기록의 연결 정보는 변경할 수 없습니다.')
     validate(s, name, merged, id)
+    if name == 'readings':  # 직전 검침보다 작음 등 → 사용자 확인 후 저장
+        meters.require_confirmed(meters.check(s, merged['utility_id'], merged['value'], merged['reading_date'], merged.get('kind'),
+                                              merged.get('lease_id'), exclude_id=id), v)
     if id:
         s.execute(update(t).where(t.c.id == id).values(**patch, updated_at=now()))
     else:

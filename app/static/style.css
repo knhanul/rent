@@ -1019,3 +1019,50 @@ button.danger {
   border-color: #f2d48a;
   color: #6b4e00;
 }
+
+/* ── 3단계: AI 읽기 제안 · 공과금 이력 · 전후 비교 ─────────── */
+.suggest {
+  border-left: 4px solid var(--accent);
+  padding-left: 10px;
+}
+dl.pairs {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 8px 0;
+}
+dl.pairs dt {
+  color: var(--muted);
+}
+dl.pairs dd {
+  margin: 0;
+  word-break: break-all;
+}
+.card.ended {
+  opacity: 0.75;
+}
+.cmpgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  align-items: start;
+}
+.cmpgrid img {
+  width: 100%;
+  border-radius: 6px;
+  display: block;
+}
+.cmpgrid > div > a + .small {
+  margin-bottom: 8px;
+}
+.cmphead {
+  margin-top: 12px;
+  position: sticky;
+  top: 0;
+  background: var(--white);
+  padding: 4px 0;
+}
+.utilacts {
+  flex-wrap: wrap;
+  margin: 4px 0 8px;
+}

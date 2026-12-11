@@ -9,15 +9,17 @@ import base64
 import hashlib
 import io
 import logging
+import re
 import threading
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from PIL import Image, ImageOps
 from sqlalchemy import func, select, update
 
 from .. import db
 from ..config import KST, TODAY, UPLOAD
-from ..db import ai_jobs, conversation_messages, conversations, files, intake_batches, intake_items, leases, now, tenants, units
+from ..db import (ai_jobs, conversation_messages, conversations, files, intake_batches, intake_items, leases, now, tenants, units,
+                  utilities)
 from . import convmerge, gemini
 from .gemini import AIError
 
@@ -26,6 +28,9 @@ log = logging.getLogger('rent.ai')
 CONV_VERSION = 'conv-1'
 SUMMARY_VERSION = 'sum-1'
 AI_BATCH_STATES = ('queued', 'analyzing', 'review', 'failed')
+# 수집함 자료 유형 → AI 작업 종류
+DOC_KIND = {'conversation': 'conversation', 'meter_electric': 'meter', 'meter_gas': 'meter', 'bill': 'bill'}
+VERSIONS = {'conversation': CONV_VERSION, 'meter': 'meter-1', 'bill': 'bill-1'}
 
 CONV_PROMPT = """이 이미지는 스마트폰 메신저(카카오톡 또는 문자) 대화 화면 캡처다. 화면에 보이는 메시지를 위에서 아래 순서로 모두 옮겨라.
 규칙:
@@ -78,6 +83,40 @@ SUMMARY_SCHEMA = {
 }
 SIDE = {'left': 'in', 'right': 'out', 'center': 'memo'}
 
+METER_PROMPT = """이 사진은 원룸의 전기 또는 가스 계량기다. 보이는 그대로만 읽어라. 추측하지 않는다.
+- value: 누적 사용량 숫자창의 값. 앞자리 0도 그대로 쓴다(예: "01234"). 소수점 아래 자리(다른 색 칸, 빨간 테두리 등)가 분명하면 "." 뒤에 붙인다.
+  숫자가 가려지거나 흐리거나 돌아가는 중이라 확실하지 않으면 null.
+- unit_label: 계량기에 보이는 단위(kWh, m³ 등). 없으면 null.
+- meter_no: 계량기 번호(제조번호·계기번호 등 라벨이 붙은 번호). 없으면 null.
+- note: 읽기 어려운 이유나 확인할 점(예: "마지막 자리 흐림"). 없으면 null.
+"""
+METER_SCHEMA = {
+    'type': 'OBJECT',
+    'properties': {
+        'value': {'type': 'STRING', 'nullable': True},
+        'unit_label': {'type': 'STRING', 'nullable': True},
+        'meter_no': {'type': 'STRING', 'nullable': True},
+        'note': {'type': 'STRING', 'nullable': True},
+    },
+    'required': ['value'],
+}
+
+BILL_PROMPT = """이 이미지는 한국의 전기·가스·수도 요금 고지서(또는 납부 안내)다. 보이는 값만 옮긴다. 계산하거나 추측하지 않는다.
+- provider: 공급사 이름(예: 한국전력공사). customer_no: 고객번호(또는 납부자번호) 원문.
+- period_start, period_end: 사용(청구) 기간을 YYYY-MM-DD로. 연도가 없으면 null.
+- amount: 이번 달 납부할 금액(원, 숫자만). 미납·연체 포함 총액이 따로 있으면 amount 는 이번 달 청구액, note 에 총액을 적는다.
+- due_date: 납부 기한 YYYY-MM-DD. usage: 사용량 숫자 원문, usage_unit: 단위.
+- billed_to: 고지서에 적힌 주소나 받는 사람(호실 확인용) 원문. 없으면 null.
+- 보이지 않는 값은 null.
+"""
+BILL_SCHEMA = {
+    'type': 'OBJECT',
+    'properties': {k: {'type': 'STRING', 'nullable': True} for k in
+                   ('provider', 'customer_no', 'period_start', 'period_end', 'due_date', 'usage', 'usage_unit', 'billed_to', 'note')}
+    | {'amount': {'type': 'INTEGER', 'nullable': True}},
+    'required': ['amount'],
+}
+
 
 # ── 사용량·한도 ──────────────────────────────────────────────
 def month_start():
@@ -113,16 +152,16 @@ def ensure_available(s, fail):
 
 
 # ── 이미지 준비: 긴 캡처는 겹치게 잘라서 보낸다 ───────────────────────────
-def image_parts(raw, max_side=2048):
-    """JPEG 조각 목록. 세로가 가로의 2.4배를 넘으면 가로 2배 높이로, 25%씩 겹치게 자른다."""
+def image_parts(raw, max_side=2048, tall=True):
+    """JPEG 조각 목록. tall 이고 세로가 가로의 2.4배를 넘으면(긴 캡처) 가로 2배 높이로, 25%씩 겹치게 자른다."""
     im = Image.open(io.BytesIO(raw))
     im = ImageOps.exif_transpose(im).convert('RGB')
     w, h = im.size
-    if w > 1280:
+    if tall and w > 1280:
         im = im.resize((1280, round(h * 1280 / w)))
         w, h = im.size
     boxes = []
-    if h <= w * 2.4:
+    if not tall or h <= w * 2.4:
         boxes.append((0, 0, w, h))
     else:
         size, step = w * 2, int(w * 1.5)
@@ -168,42 +207,91 @@ def validate_conv(data):
     return dict(messages=out, chat_title=(title or '')[:120] or None, room_mentions=mentions)
 
 
+def _text(v, n):
+    return v.strip()[:n] if isinstance(v, str) and v.strip() else None
+
+
+def validate_meter(data):
+    if not isinstance(data, dict) or 'value' not in data:
+        raise AIError('계량기 읽기 결과 형식이 올바르지 않습니다.')
+    value = _text(data.get('value'), 40)
+    note = _text(data.get('note'), 300)
+    if value:
+        value = value.replace(',', '').replace(' ', '')
+        if not re.match(r'^\d+(\.\d+)?$', value):  # 숫자가 아니면 값으로 쓰지 않는다
+            note = f'읽은 값 "{value}"이 숫자가 아님' + (f' / {note}' if note else '')
+            value = None
+    return dict(value=value, unit_label=_text(data.get('unit_label'), 10), meter_no=_text(data.get('meter_no'), 120), note=note)
+
+
+def _iso(v):
+    v = _text(v, 10)
+    try:
+        return date.fromisoformat(v).isoformat() if v else None
+    except ValueError:
+        return None
+
+
+def validate_bill(data):
+    if not isinstance(data, dict):
+        raise AIError('고지서 읽기 결과 형식이 올바르지 않습니다.')
+    amount = data.get('amount')
+    if isinstance(amount, str) and amount.replace(',', '').isdigit():
+        amount = int(amount.replace(',', ''))
+    if not isinstance(amount, int) or isinstance(amount, bool) or amount < 0:
+        amount = None
+    out = dict(amount=amount, period_start=_iso(data.get('period_start')), period_end=_iso(data.get('period_end')),
+               due_date=_iso(data.get('due_date')))
+    for k, n in (('provider', 120), ('customer_no', 120), ('usage', 40), ('usage_unit', 10), ('billed_to', 300), ('note', 300)):
+        out[k] = _text(data.get(k), n)
+    if out['period_start'] and out['period_end'] and out['period_start'] > out['period_end']:
+        out['period_start'] = out['period_end'] = None
+        out['note'] = ((out['note'] or '') + ' 기간 앞뒤가 맞지 않아 비움').strip()
+    return out
+
+
 # ── 작업 만들기 ───────────────────────────────────────────────
 def input_hash(file_sha, kind, version):
     return hashlib.sha256(f'{file_sha}:{kind}:{version}'.encode()).hexdigest()
 
 
-def latest_jobs(s, batch_id):
-    """묶음의 파일별 최신 작업 {file_id: job}"""
-    out = {}
-    for j in s.execute(select(ai_jobs).where(ai_jobs.c.batch_id == batch_id).order_by(ai_jobs.c.id)).mappings():
-        out[j['file_id']] = dict(j)
-    return out
+def latest_jobs(s, batch_id, kind=None):
+    """묶음의 파일별 최신 작업 {file_id: job} (kind 를 주면 그 종류만)"""
+    q = select(ai_jobs).where(ai_jobs.c.batch_id == batch_id).order_by(ai_jobs.c.id)
+    if kind:
+        q = q.where(ai_jobs.c.kind == kind)
+    return {j['file_id']: dict(j) for j in s.execute(q).mappings()}
 
 
-def enqueue_conversation(s, batch, user_id):
-    """묶음의 이미지 중 아직 결과가 없거나 실패한 것만 작업으로 만든다. 같은 이미지의 이전 결과는 재사용."""
+def batch_kind(batch):
+    return DOC_KIND.get(batch['doc_type'] or '')
+
+
+def enqueue(s, batch, user_id):
+    """묶음의 파일 중 아직 결과가 없거나 실패한 것만 작업으로 만든다. 같은 파일·종류·프롬프트 버전의 이전 결과는 재사용."""
     cfg = gemini.settings()
+    kind = batch_kind(batch)
+    version = VERSIONS[kind]
     items = s.execute(
         select(intake_items.c.file_id, files.c.sha256, files.c.mime)
         .join(files, files.c.id == intake_items.c.file_id)
         .where(intake_items.c.batch_id == batch['id'])
         .order_by(intake_items.c.position, intake_items.c.id)
     ).mappings().all()
-    current = latest_jobs(s, batch['id'])
+    current = latest_jobs(s, batch['id'], kind)
     created = reused = 0
     for it in items:
-        if not it['mime'].startswith('image/'):
+        if not (it['mime'].startswith('image/') or (kind == 'bill' and it['mime'] == 'application/pdf')):
             continue
         job = current.get(it['file_id'])
         if job and job['status'] in ('queued', 'running', 'done'):
             continue
-        h = input_hash(it['sha256'], 'conversation', CONV_VERSION)
+        h = input_hash(it['sha256'], kind, version)
         prev = s.execute(
             select(ai_jobs).where(ai_jobs.c.input_hash == h, ai_jobs.c.status == 'done').order_by(ai_jobs.c.id.desc()).limit(1)
         ).mappings().first()
-        base = dict(batch_id=batch['id'], file_id=it['file_id'], kind='conversation', provider='gemini',
-                    prompt_version=CONV_VERSION, input_hash=h, user_id=user_id)
+        base = dict(batch_id=batch['id'], file_id=it['file_id'], kind=kind, provider='gemini',
+                    prompt_version=version, input_hash=h, user_id=user_id)
         if prev:  # 같은 이미지를 이미 분석함 → 호출 없이 결과 복사 (attempts=0 = 재사용 표시)
             s.execute(ai_jobs.insert().values(**base, model=prev['model'], status='done', attempts=0, result=prev['result'],
                                               finished_at=now()))
@@ -217,9 +305,9 @@ def enqueue_conversation(s, batch, user_id):
 
 def refresh_batch(s, batch_id):
     b = s.execute(select(intake_batches.c.status, intake_batches.c.doc_type).where(intake_batches.c.id == batch_id)).first()
-    if not b or b.status == 'done':
+    if not b or b.status == 'done' or b.doc_type not in DOC_KIND:
         return
-    states = [j['status'] for j in latest_jobs(s, batch_id).values()]
+    states = [j['status'] for j in latest_jobs(s, batch_id, DOC_KIND[b.doc_type]).values()]
     if not states:
         return
     if 'running' in states:
@@ -273,32 +361,41 @@ def run_one():
         return job['id']
     usage = dict(input_tokens=0, output_tokens=0)
     raws = []
+
+    def call(prompt, schema, mime, data):
+        try:
+            out, raw, u = gemini.generate([{'text': prompt}, {'inline_data': {'mime_type': mime, 'data': base64.b64encode(data).decode()}}],
+                                          schema)
+        except AIError as e:
+            usage['input_tokens'] += e.usage.get('input_tokens', 0)
+            usage['output_tokens'] += e.usage.get('output_tokens', 0)
+            raws.append(e.raw)
+            raise
+        usage['input_tokens'] += u['input_tokens']
+        usage['output_tokens'] += u['output_tokens']
+        raws.append(raw)
+        return out
+
     try:
-        if job['kind'] != 'conversation' or not f:
+        if job['kind'] not in VERSIONS or not f:
             raise AIError('지원하지 않는 작업입니다.')
-        parts = image_parts((UPLOAD / f.storage_key).read_bytes())
-        results = []
-        for jpg in parts:
-            try:
-                data, raw, u = gemini.generate(
-                    [{'text': CONV_PROMPT}, {'inline_data': {'mime_type': 'image/jpeg', 'data': base64.b64encode(jpg).decode()}}],
-                    CONV_SCHEMA,
-                )
-            except AIError as e:
-                usage['input_tokens'] += e.usage.get('input_tokens', 0)
-                usage['output_tokens'] += e.usage.get('output_tokens', 0)
-                raws.append(e.raw)
-                raise
-            usage['input_tokens'] += u['input_tokens']
-            usage['output_tokens'] += u['output_tokens']
-            raws.append(raw)
-            results.append(validate_conv(data))
-        merged = dict(
-            messages=convmerge.join([r['messages'] for r in results]),  # 긴 캡처 조각 사이 겹침 정리(의심 표시 유지)
-            chat_title=next((r['chat_title'] for r in results if r['chat_title']), None),
-            room_mentions=sorted({x for r in results for x in r['room_mentions']}),
-            slices=len(parts),
-        )
+        raw_file = (UPLOAD / f.storage_key).read_bytes()
+        if job['kind'] == 'conversation':
+            parts = image_parts(raw_file)
+            results = [validate_conv(call(CONV_PROMPT, CONV_SCHEMA, 'image/jpeg', jpg)) for jpg in parts]
+            merged = dict(
+                messages=convmerge.join([r['messages'] for r in results]),  # 긴 캡처 조각 사이 겹침 정리(의심 표시 유지)
+                chat_title=next((r['chat_title'] for r in results if r['chat_title']), None),
+                room_mentions=sorted({x for r in results for x in r['room_mentions']}),
+                slices=len(parts),
+            )
+        elif job['kind'] == 'meter':
+            merged = validate_meter(call(METER_PROMPT, METER_SCHEMA, 'image/jpeg', image_parts(raw_file, tall=False)[0]))
+        else:  # bill: PDF는 그대로, 사진은 줄여서
+            if f.mime == 'application/pdf':
+                merged = validate_bill(call(BILL_PROMPT, BILL_SCHEMA, 'application/pdf', raw_file))
+            else:
+                merged = validate_bill(call(BILL_PROMPT, BILL_SCHEMA, 'image/jpeg', image_parts(raw_file, tall=False)[0]))
         _finish(job, status='done', result=merged, response_raw='\n'.join(raws)[:200000], model=gemini.settings()['model'],
                 input_tokens=usage['input_tokens'], output_tokens=usage['output_tokens'], cost_usd_micro=gemini.cost_micro(usage))
     except Exception as e:  # noqa: BLE001 — 어떤 실패든 작업에 기록하고 다음으로
@@ -366,13 +463,101 @@ WORKER = Worker()
 
 # ── 확인 화면용 데이터 (계산만, 저장하지 않음) ─────────────────────────
 def review(s, batch):
+    kind = batch_kind(batch)
+    if kind == 'conversation':
+        return review_conversation(s, batch)
+    if kind in ('meter', 'bill'):
+        return review_extract(s, batch, kind)
+    return dict(jobs=[], results=[], suggestion={}, warnings=[])
+
+
+def _batch_files(s, batch):
+    return s.execute(
+        select(intake_items.c.file_id, files.c.mime)
+        .join(files, files.c.id == intake_items.c.file_id)
+        .where(intake_items.c.batch_id == batch['id'])
+        .order_by(intake_items.c.position, intake_items.c.id)
+    ).mappings().all()
+
+
+def digits(v):
+    return re.sub(r'\D', '', v or '')
+
+
+def review_extract(s, batch, kind):
+    """계량기·고지서: 사진별 AI 결과와, 그중 첫 값을 '제안'으로. 화면에서 사용자가 '이 값 사용'을 눌러야 입력란에 들어간다."""
+    jobs = latest_jobs(s, batch['id'], kind)
+    job_view, results = [], []
+    for n, it in enumerate(_batch_files(s, batch), 1):
+        j = jobs.get(it['file_id'])
+        if not j:
+            continue
+        job_view.append(dict(id=j['id'], file_id=it['file_id'], image_no=n, status=j['status'], error=j['error'],
+                             reused=j['status'] == 'done' and j['attempts'] == 0))
+        if j['status'] == 'done' and j['result']:
+            results.append(dict(j['result'], file_id=it['file_id'], image_no=n))
+    first = lambda k: next((r[k] for r in results if r.get(k) not in (None, '')), None)  # noqa: E731
+    sug, warns = {k: first(k) for k in (results[0] if results else {}) if k not in ('file_id', 'image_no')}, []
+    opts = batch['options'] or {}
+    chosen = int(opts['utility_id']) if str(opts.get('utility_id') or '').isdigit() else None
+    if kind == 'meter':
+        values = sorted({r['value'] for r in results if r.get('value')})
+        if len(values) > 1:
+            warns.append('사진마다 읽은 값이 다릅니다: ' + ', '.join(values) + '. 사진을 보고 직접 확인하세요.')
+        if results and not values:
+            warns.append('AI가 검침값을 읽지 못했습니다' + (f" ({first('note')})" if first('note') else '') + '. 사진을 보고 직접 입력하세요.')
+        mtype = batch['doc_type'].split('_')[1]
+        utils = s.execute(select(utilities).where(utilities.c.unit_id == batch['unit_id'], utilities.c.kind == mtype)).mappings().all() \
+            if batch['unit_id'] else []
+        read_no = digits(sug.get('meter_no'))
+        match = next((u for u in utils if read_no and digits(u['meter_no']) == read_no), None)
+        if match:
+            sug['utility_id'] = match['id']
+        if read_no and chosen and not (match and match['id'] == chosen):
+            warns.append(f"사진의 계량기 번호({sug['meter_no']})가 선택한 계량기와 다릅니다. 다른 호실 계량기인지 확인하세요.")
+        if read_no and utils and not match:
+            warns.append(f"사진의 계량기 번호({sug['meter_no']})가 이 호실 기록에 없습니다. 계량기 교체였다면 '계량기 교체'로 기록하세요.")
+        if chosen or match:
+            hist = meters_history(s, chosen or match['id'])
+            if hist:
+                sug['previous'] = dict(date=str(hist[-1]['reading_date']), value=hist[-1]['value'])
+                try:
+                    if sug.get('value') and float(sug['value']) < float(str(hist[-1]['value']).replace(',', '')):
+                        warns.append(f"읽은 값({sug['value']})이 직전 검침({hist[-1]['value']})보다 작습니다. 사진을 다시 확인하세요.")
+                except ValueError:
+                    pass
+    else:
+        if len(results) > 1:
+            sug = {k: first(k) for k in sug}  # 여러 장이면 장마다 보이는 값을 모음
+        no = digits(sug.get('customer_no'))
+        utils = s.execute(select(utilities).order_by(utilities.c.ended_on.is_not(None), utilities.c.id.desc())).mappings().all()
+        match = next((u for u in utils if no and digits(u['customer_no']) == no), None)
+        if match:
+            sug['utility_id'], sug['unit_id'] = match['id'], match['unit_id']
+            if batch['unit_id'] and match['unit_id'] != batch['unit_id']:
+                warns.append('고지서의 고객번호는 다른 호실의 공과금 기록과 같습니다. 호실을 확인하세요.')
+        elif no:
+            warns.append(f"고객번호 {sug['customer_no']}와 같은 공과금 기록이 없습니다. 공과금을 먼저 등록하거나 직접 선택하세요.")
+        if chosen and match and match['id'] != chosen:
+            warns.append('선택한 공과금 기록과 고지서의 고객번호가 다릅니다.')
+    return dict(jobs=job_view, results=results, suggestion=sug, warnings=warns)
+
+
+def meters_history(s, utility_id):
+    from . import meters  # 순환 import 방지
+
+    u = s.execute(select(utilities.c.unit_id, utilities.c.kind).where(utilities.c.id == utility_id)).first()
+    return meters.history(s, u.unit_id, u.kind) if u else []
+
+
+def review_conversation(s, batch):
     items = s.execute(
         select(intake_items.c.file_id, files.c.mime)
         .join(files, files.c.id == intake_items.c.file_id)
         .where(intake_items.c.batch_id == batch['id'])
         .order_by(intake_items.c.position, intake_items.c.id)
     ).mappings().all()
-    jobs = latest_jobs(s, batch['id'])
+    jobs = latest_jobs(s, batch['id'], 'conversation')
     lists, job_view, titles, mentions = [], [], set(), set()
     for n, it in enumerate(items, 1):
         j = jobs.get(it['file_id'])

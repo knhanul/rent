@@ -51,13 +51,16 @@ with db.Session.begin() as s:
     buf = io.BytesIO()
     Image.new('RGB', (300, 200), (90, 140, 160)).save(buf, 'JPEG')
     storage.store(s, buf.getvalue(), user_id=uid, unit_id=rooms['301'], lease_id=lease, title='방 내부', category='방 내부', purpose='입주 시')
+    buf = io.BytesIO()
+    Image.new('RGB', (300, 200), (150, 120, 90)).save(buf, 'JPEG')
+    storage.store(s, buf.getvalue(), user_id=uid, unit_id=rooms['301'], lease_id=lease, title='방 내부 퇴실', category='방 내부', purpose='퇴실 시')
     conv = add(s, db.conversations, dict(unit_id=rooms['301'], lease_id=lease, channel='kakao', topic='시설 수리',
                                          title='보일러 고장', user_id=uid, last_message_date=today))
     for i, (d, body) in enumerate([('in', '보일러가 안 켜져요'), ('out', '내일 오전에 기사님 방문합니다'), ('memo', '통화로 시간 확정')]):
         add(s, db.conversation_messages, dict(conversation_id=conv, seq=(i + 1) * 1000, direction=d, sent_date=today,
                                               sent_time=f'10:0{i}', body=body, user_id=uid))
 # 업로드 점검용 사진 3장 (서로 다른 색 → 서로 다른 파일)
-for i, rgb in enumerate([(200, 80, 80), (80, 200, 80), (80, 80, 200)], 1):
+for i, rgb in enumerate([(200, 80, 80), (80, 200, 80), (80, 80, 200), (200, 200, 80), (80, 200, 200)], 1):
     Image.new('RGB', (240, 320), rgb).save(work / f'upload{i}.jpg', 'JPEG')
 (work / 'token').write_text(token)
 
@@ -74,7 +77,12 @@ _n = {'img': 0}
 def fake_post(url, body, headers, timeout):
     req = json.loads(body)
     parts = req['contents'][0]['parts']
-    if any('inline_data' in x for x in parts):
+    if '계량기' in parts[0]['text']:  # 직전(01234)보다 작은 값 → 저장 시 경고 확인
+        out = {'value': '01200', 'unit_label': 'kWh', 'meter_no': 'M-1', 'note': ''}
+    elif '고지서' in parts[0]['text']:
+        out = {'provider': '한국전력공사', 'customer_no': '1234', 'period_start': '2026-11-01', 'period_end': '2026-11-30',
+               'amount': 45230, 'due_date': '2026-12-20', 'usage': '120', 'usage_unit': 'kWh', 'billed_to': '', 'note': ''}
+    elif any('inline_data' in x for x in parts):
         _n['img'] += 1
         # 1번: 앞부분 + 짧은 '네'(시각 없음) / 2번: '네'부터 시작 → 코드가 겹침을 확신하지 못해 '중복 의심'
         if _n['img'] % 2:

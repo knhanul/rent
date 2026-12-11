@@ -86,7 +86,17 @@ export function form(title, fs, values, submit, extra = '') {
     const b = e.target.querySelector('[type=submit]');
     b.disabled = true;
     try {
-      const result = await submit(Object.fromEntries(new FormData(e.target)), new FormData(e.target));
+      const x = Object.fromEntries(new FormData(e.target));
+      let result;
+      try {
+        result = await submit(x, new FormData(e.target));
+      } catch (err) {
+        // 428: 저장 전 확인이 필요한 경고(예: 검침값이 직전보다 작음)
+        if (err.status !== 428 || !confirm(err.message + '\n\n확인했으면 그대로 저장할까요?')) throw err;
+        const fd = new FormData(e.target);
+        fd.set('confirm_warnings', 'true');
+        result = await submit({ ...x, confirm_warnings: true }, fd);
+      }
       if (result !== false) {
         close();
         await afterSave(result);

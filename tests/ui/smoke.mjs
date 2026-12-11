@@ -21,8 +21,13 @@ await ctx.addCookies([{ name: 'rent_session', value: token, url: base }]);
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-page.on('console', (m) => m.type() === 'error' && errors.push('console: ' + m.text()));
-page.on('dialog', (d) => d.accept());
+// 428(경고 확인 필요)은 의도된 응답: 브라우저가 콘솔에 남기지만 오류가 아니다
+page.on('console', (m) => m.type() === 'error' && !m.text().includes('status of 428') && errors.push('console: ' + m.text()));
+const dialogs = [];
+page.on('dialog', (d) => {
+  dialogs.push(d.message());
+  d.accept();
+});
 
 const snap = async (name) => shots && (await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }));
 const click = (sel) => page.locator(sel).first().click();
@@ -181,6 +186,56 @@ await page.waitForSelector('[data-action="ai-test"]');
 await click('[data-action="ai-test"]');
 await page.waitForSelector('#toast:has-text("연결 성공")');
 await snap('ai-settings');
+// ── 3단계: 계량기 사진 → AI 읽기 제안 → 이 값 사용 → 등록(직전보다 작음 경고 확인) ──
+await act('nav:rooms');
+await settle();
+await click('button.room:has-text("301")');
+await settle();
+await click('.tabs button:has-text("공과금")');
+await page.waitForSelector('[data-action^="quickmeter:"]');
+await pick(() => click('[data-action^="quickmeter:"]'), ['upload4.jpg']);
+await page.waitForSelector('[data-action="b-analyze"]');
+await click('[data-action="b-analyze"]');
+await page.waitForSelector('[data-action="ex-use"]', { timeout: 15000 });
+await snap('meter-review');
+await click('[data-action="ex-use"]');
+if ((await page.inputValue('#field-reading_value')) !== '01200') errors.push('meter suggestion not applied');
+await click('[data-action="b-register"]');
+await page.waitForSelector('.tabs button.active:has-text("공과금")');
+await page.waitForSelector('.listrow:has-text("01200")');
+if (!dialogs.some((m) => m.includes('직전'))) errors.push('decrease warning was not asked before saving');
+if (!(await page.locator('.listrow:has-text("직전보다 34 작음")').count())) errors.push('usage delta missing');
+// 고지서 사진 → AI 제안 → 청구 내역 등록
+await pick(() => click('[data-action^="quickbill:"]'), ['upload5.jpg']);
+await page.waitForSelector('[data-action="b-analyze"]');
+await click('[data-action="b-analyze"]');
+await page.waitForSelector('[data-action="ex-use"]', { timeout: 15000 });
+await click('[data-action="ex-use"]');
+if ((await page.inputValue('#field-amount')) !== '45230') errors.push('bill amount not applied');
+await snap('bill-review');
+await click('[data-action="b-register"]');
+await page.waitForSelector('.tabs button.active:has-text("공과금")');
+await page.waitForSelector('.listrow:has-text("45,230원")');
+// 고객번호 변경 → 이전 기록은 이력으로
+await click('[data-action^="utilchange:"]');
+await page.fill('#field-customer_no', '5678');
+await page.fill('#field-started_on', '2099-01-01');
+await click('#dialogform button[type=submit]');
+await page.waitForSelector('details:has-text("지난 고객번호 이력")');
+await snap('utilities');
+// 전후 사진 비교 (입주 시 / 퇴실 시)
+await click('.tabs button:has-text("사진·문서")');
+await page.waitForSelector('[data-action="cmpgroup"]');
+await click('[data-action="cmpgroup"]');
+await page.waitForSelector('#modal .cmpgrid img');
+if ((await page.locator('#modal .cmpgrid img').count()) !== 2) errors.push('compare view should show 2 photos');
+await snap('compare');
+await click('#modal [data-action=close]');
+// 정산 작성 화면에 계량기 검침 요약
+await act('settle:');
+await page.waitForSelector('#settle-meters');
+if (!(await page.locator('#settle-meters').textContent())) errors.push('settlement meter summary empty');
+await click('#modal [data-action=close]');
 // ── PWA: 서비스워커 등록 → 공유 받기(share_target) → 수집함 묶음 ──
 await page.goto(base + '/');
 await page.waitForSelector('.stats');
