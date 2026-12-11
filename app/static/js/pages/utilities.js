@@ -14,7 +14,9 @@ function utilityTab(unitId) {
         const head = row(
           lab(u.kind),
           `고객번호 ${u.customer_no || '미등록'} · 계량기 ${u.meter_no || '미등록'} · ${u.provider}${u.payer_name ? ' · 명의 ' + u.payer_name : ''}${period}`,
-          btn('수정', 'edit:utilities:' + u.id) + btn('검침 추가', 'reading:' + u.id),
+          btn('수정', 'edit:utilities:' + u.id) +
+            btn('검침 추가', 'reading:' + u.id) +
+            (u.kind === 'electric' || u.kind === 'gas' ? btn('사진으로 검침', 'quickmeter:' + u.id, 'primary') : ''),
         );
         const readings =
           list('readings')

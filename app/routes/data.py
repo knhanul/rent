@@ -5,7 +5,7 @@
 """
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from ..config import APP_VERSION
 from ..core import auth, conn, rows, serial
@@ -56,6 +56,9 @@ def data(s=Depends(conn), u=Depends(auth)):
     d['options'] = rows(s, select(options).order_by(options.c.kind, options.c.position, options.c.id))
     d['users'] = active_users(s)
     d['version'] = APP_VERSION
+    d['intake_open'] = s.execute(
+        select(func.count()).where(intake_batches.c.status != 'done')
+    ).scalar_one()
     return d
 
 

@@ -1,7 +1,7 @@
 """호실 사진·문서: 등록, 목록, 원본·미리보기 내려받기, 정보 수정."""
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import FileResponse
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 
 from ..config import UPLOAD
 from ..core import auth, clean, conn, fail, one, record, rows
@@ -15,10 +15,15 @@ router = APIRouter()
 PUBLIC_COLUMNS = [c for c in files.c if c.name not in ('storage_key', 'sha256')]
 
 
-def file_list(s, unit_id=None):
-    q = select(*PUBLIC_COLUMNS).order_by(files.c.id.desc())
+def file_list(s, unit_id=None, doc_type=None, limit=None):
+    # 수집함에 들어만 있고 아직 등록하지 않은 파일(호실·유형 모두 없음)은 제외
+    q = select(*PUBLIC_COLUMNS).where(or_(files.c.unit_id.is_not(None), files.c.doc_type.is_not(None))).order_by(files.c.id.desc())
     if unit_id:
         q = q.where(files.c.unit_id == unit_id)
+    if doc_type:
+        q = q.where(files.c.doc_type == doc_type)
+    if limit:
+        q = q.limit(max(1, min(limit, 1000)))
     out = rows(s, q)
     if out:
         ids = [f['id'] for f in out]
@@ -32,8 +37,10 @@ def file_list(s, unit_id=None):
 
 
 @router.get('/api/files')
-def list_files(unit_id: int | None = None, s=Depends(conn), u=Depends(auth)):
-    return file_list(s, unit_id)
+def list_files(
+    unit_id: int | None = None, doc_type: str | None = None, limit: int | None = None, s=Depends(conn), u=Depends(auth)
+):
+    return file_list(s, unit_id, doc_type, limit)
 
 
 @router.post('/api/files')

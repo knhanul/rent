@@ -262,6 +262,7 @@ files = table(
     col('width', Integer, True),
     col('height', Integer, True),
     col('kind', String(30)),  # photo / document
+    col('doc_type', String(30), True),  # 수집함 자료 유형 (room_photo, conversation, bank …) — 등록 시 지정
     fk('unit_id', 'units', True),  # 건물 전체 자료나 호실 미지정 자료는 NULL
     fk('lease_id', 'leases', True),
     col('title', String(200), default=''),
@@ -340,6 +341,7 @@ intake_items = table(
     fk('batch_id', 'intake_batches'),
     fk('file_id', 'files'),
     col('position', Integer, default=0),
+    col('reused', Boolean, default=False),  # 이미 저장돼 있던 파일(같은 SHA-256)을 다시 받은 경우
     UniqueConstraint('batch_id', 'file_id'),
 )
 

@@ -23,6 +23,7 @@ page.on('dialog', (d) => d.accept());
 const snap = async (name) => shots && (await page.screenshot({ path: `${shots}/${name}.png`, fullPage: true }));
 const click = (sel) => page.locator(sel).first().click();
 const settle = () => page.waitForTimeout(250);
+const tileCount = (n) => page.waitForFunction((n) => document.querySelectorAll('.tiles .tile').length === n, n, { timeout: 5000 }).catch(() => errors.push('expected ' + n + ' tiles'));
 // 메뉴 위치와 무관하게 data-action 동작을 실행 (데스크톱 전용 메뉴도 점검)
 const act = (action) =>
   page.evaluate((a) => {
@@ -36,7 +37,7 @@ const act = (action) =>
 await page.goto(base + '/');
 await page.waitForSelector('.stats');
 await snap('home');
-for (const p of ['rooms', 'renewals', 'payments', 'more', 'tenants', 'leases', 'transactions', 'settlements', 'tasks', 'messages', 'history', 'options', 'import']) {
+for (const p of ['rooms', 'inbox', 'files', 'renewals', 'payments', 'more', 'tenants', 'leases', 'transactions', 'settlements', 'tasks', 'messages', 'history', 'options', 'import']) {
   await act('nav:' + p);
   await settle();
   const h1 = await page.locator('h1').first().textContent();
@@ -81,6 +82,85 @@ await act('opt-new:photo_category');
 await page.fill('#field-value', '베란다');
 await click('#dialogform button[type=submit]');
 await settle();
+// ── 수집함: 앨범에서 3장 → 유형·호실 선택 → 1장 나누기 → 각각 등록 ──
+const pick = async (trigger, files) => {
+  const [fc] = await Promise.all([page.waitForEvent('filechooser'), trigger()]);
+  await fc.setFiles(files.map((f) => `${work}/${f}`));
+};
+await act('nav:inbox');
+await page.waitForSelector('[data-action="inbox-pick:album"]');
+await snap('inbox-empty');
+await pick(() => click('[data-action="inbox-pick:album"]'), ['upload1.jpg', 'upload2.jpg', 'upload3.jpg']);
+await page.waitForSelector('.tiles .tile:nth-child(3)');
+await click('[data-action="b-type:room_photo"]');
+await page.waitForSelector('[data-action="b-type:room_photo"].on');
+await click('.floorrow button:has-text("302")');
+await page.waitForSelector('.floorrow button.on:has-text("302")');
+await page.fill('#field-category', '욕실');
+await click('.tile:nth-child(3) .tilepick');
+await page.waitForSelector('.tile.selected');
+await snap('batch-edit');
+await click('[data-action="b-split"]');
+await tileCount(1);
+await click('[data-action="b-type:other"]');
+await page.waitForSelector('[data-action="b-type:other"].on');
+await click('[data-action="b-register"]');
+await page.waitForSelector('[data-action="inbox-pick:album"]');
+// 남은 2장 묶음: 순서 바꾸기 후 등록
+await click('.batchrow');
+await tileCount(2);
+const catKept = await page.inputValue('#field-category');
+if (catKept !== '욕실') errors.push('category not kept after split: ' + catKept);
+await click('.tile:nth-child(2) [data-action^="b-move:"]');
+await settle();
+await click('[data-action="b-register"]');
+await page.waitForSelector('[data-action="inbox-pick:album"]');
+const doneRows = await page.locator('.batchrow').count();
+if (doneRows !== 2) errors.push('expected 2 done batches, got ' + doneRows);
+await snap('inbox-done');
+// 호실 화면에서 바로 등록 → 등록 후 호실 사진 탭으로 복귀
+await act('nav:rooms');
+await settle();
+await click('button.room:has-text("302")');
+await settle();
+await click('.tabs button:has-text("사진·문서")');
+await settle();
+await pick(() => click('[data-action^="quick:room_photo:"]'), ['upload1.jpg']);
+await page.waitForSelector('.tiles .tile');
+if (!(await page.locator('.tile .reused').count())) errors.push('reused badge missing for already stored file');
+await click('[data-action="b-register"]');
+await page.waitForSelector('.tabs button.active:has-text("사진·문서")');
+const photos302 = await page.locator('.photos .photo').count();
+if (photos302 !== 3) errors.push('expected 3 files on 302 (reused file must not be duplicated), got ' + photos302);
+await act('nav:files');
+await page.waitForSelector('.photos .photo');
+await snap('files');
+// ── PWA: 서비스워커 등록 → 공유 받기(share_target) → 수집함 묶음 ──
+await page.goto(base + '/');
+await page.waitForSelector('.stats');
+const ctl = await page.evaluate(async () => {
+  await navigator.serviceWorker.ready;
+  if (!navigator.serviceWorker.controller) await new Promise((r) => navigator.serviceWorker.addEventListener('controllerchange', r));
+  return !!navigator.serviceWorker.controller;
+});
+if (!ctl) errors.push('service worker not controlling page');
+const manifest = await page.evaluate(() => fetch('/manifest.webmanifest').then((r) => r.json()));
+if (manifest.share_target?.action !== '/share-target') errors.push('manifest share_target missing');
+const shareUrl = await page.evaluate(async () => {
+  const img = await fetch('/api/files/1/content').then((r) => r.blob());
+  const fd = new FormData();
+  fd.append('text', '카톡 공유 텍스트');
+  fd.append('files', new File([img], 'shared.jpg', { type: 'image/jpeg' }));
+  const r = await fetch('/share-target', { method: 'POST', body: fd });
+  return r.url;
+});
+if (!/\?share=/.test(shareUrl)) errors.push('share not handled by service worker: ' + shareUrl);
+await page.goto(shareUrl);
+await page.waitForSelector('.sharedtext');
+await page.waitForSelector('.tiles .tile');
+await snap('share-batch');
+const left = await page.evaluate(async () => (await (await caches.open('rent-share')).keys()).length);
+if (left) errors.push('share cache not cleared: ' + left);
 // 로그인 화면 (쿠키 없음)
 const anon = await browser.newContext({ ...devices['Galaxy S9+'] });
 const lp = await anon.newPage();

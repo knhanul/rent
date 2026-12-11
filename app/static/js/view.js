@@ -16,11 +16,13 @@ export const actions = {};
 const nav = [
   ['home', '⌂', '홈'],
   ['rooms', '▦', '호실'],
-  ['renewals', '↻', '갱신'],
+  ['inbox', '⇩', '수집함'],
   ['payments', '₩', '수납'],
   ['more', '☰', '더보기'],
 ];
 const sideExtra = [
+  ['renewals', '↻', '갱신'],
+  ['files', '▧', '첨부자료'],
   ['leases', '▤', '계약'],
   ['transactions', '⇄', '입출금'],
   ['settlements', '▣', '정산'],
@@ -32,8 +34,9 @@ const sideExtra = [
 function navHtml(items) {
   return items
     .map(([p, icon, t]) => {
-      const on = S.page === p || (S.page === 'room' && p === 'rooms');
-      return `<button data-action="nav:${p}" class="${on ? 'active' : ''}"><span class="symbol">${icon}</span>${t}</button>`;
+      const on = S.page === p || (S.page === 'room' && p === 'rooms') || (S.page === 'batch' && p === 'inbox');
+      const n = p === 'inbox' && S.D.intake_open ? `<span class="navcount">${S.D.intake_open}</span>` : '';
+      return `<button data-action="nav:${p}" class="${on ? 'active' : ''}"><span class="symbol">${icon}${n}</span>${t}</button>`;
     })
     .join('');
 }

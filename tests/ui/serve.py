@@ -56,6 +56,9 @@ with db.Session.begin() as s:
     for i, (d, body) in enumerate([('in', '보일러가 안 켜져요'), ('out', '내일 오전에 기사님 방문합니다'), ('memo', '통화로 시간 확정')]):
         add(s, db.conversation_messages, dict(conversation_id=conv, seq=(i + 1) * 1000, direction=d, sent_date=today,
                                               sent_time=f'10:0{i}', body=body, user_id=uid))
+# 업로드 점검용 사진 3장 (서로 다른 색 → 서로 다른 파일)
+for i, rgb in enumerate([(200, 80, 80), (80, 200, 80), (80, 80, 200)], 1):
+    Image.new('RGB', (240, 320), rgb).save(work / f'upload{i}.jpg', 'JPEG')
 (work / 'token').write_text(token)
 print('ready', flush=True)
 uvicorn.run('app.main:app', host='127.0.0.1', port=port, log_level='warning')

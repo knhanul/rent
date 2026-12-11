@@ -1,6 +1,6 @@
 // 홈: 운영 현황 요약
 
-import { amount, balance, leaseName, list, unitName } from '../store.js';
+import { S, amount, balance, leaseName, list, unitName } from '../store.js';
 import { btn, card, empty, row } from '../ui.js';
 import { addDays, money, month } from '../util.js';
 import { pages } from '../view.js';
@@ -29,7 +29,10 @@ function render() {
       .slice(0, 8)
       .map((t) => row(t.title, `${unitName(t.unit_id)} · ${t.due_date || '일정 없음'}`, btn('열기', 'edit:tasks:' + t.id)))
       .join('') || empty();
-  return `<div class="stats">${stats}</div>
+  const inbox = S.D.intake_open
+    ? card('수집함', `<div class="notice">정리할 자료 ${S.D.intake_open}묶음이 있습니다.</div>`, btn('수집함 열기', 'nav:inbox', 'primary'))
+    : '';
+  return `<div class="stats">${stats}</div>${inbox}
     ${card('호실 현황', roomGrid(), btn('전체 호실', 'nav:rooms'))}
     <div class="two">${card('갱신 확인', renewals, btn('전체', 'nav:renewals'))}${card('미처리 업무', tasks, btn('업무 추가', 'new:tasks'))}</div>`;
 }

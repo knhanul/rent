@@ -42,7 +42,7 @@ function photoTab(unitId) {
     '호실 사진 및 문서',
     `<div class="notice">촬영일을 기준으로 정렬합니다. 촬영일 미확인 사진은 등록일과 구분됩니다. 비교할 사진 두 장을 선택하세요.</div>
     <div class="photos">${fs.map(photoCard).join('')}</div>${fs.length ? '' : empty()}`,
-    btn(`사진 비교 (${S.compareIds.length}/2)`, 'compare') + btn('사진·문서 등록', 'photo:' + unitId, 'primary'),
+    btn(`사진 비교 (${S.compareIds.length}/2)`, 'compare') + btn('한 장 등록', 'photo:' + unitId) + btn('여러 장 등록', 'quick:room_photo:' + unitId, 'primary'),
   );
 }
 

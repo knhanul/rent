@@ -1,12 +1,16 @@
 // 더보기: 관리 메뉴, 선택지(사진 분류·촬영 목적·대화 주제) 관리, 계정, 내보내기
 
 import { api } from '../api.js';
+import { canInstall, install } from '../pwa.js';
 import { S, list } from '../store.js';
 import { btn, card, field, form, row } from '../ui.js';
 import { esc, lab } from '../util.js';
 import { actions, pages, refresh } from '../view.js';
 
 const MENU = [
+  ['inbox', '수집함 (자료 등록)'],
+  ['renewals', '계약 갱신'],
+  ['files', '첨부자료'],
   ['tenants', '세입자'],
   ['leases', '계약'],
   ['transactions', '은행 입출금'],
@@ -25,6 +29,7 @@ function morePage() {
     card(
       '계정 및 데이터',
       row(S.me.display_name, '공동 관리자', btn('로그아웃', 'logout')) +
+        (canInstall() ? row('앱 설치', '홈 화면에 추가하면 갤러리·카카오톡에서 바로 공유할 수 있습니다', btn('설치', 'install', 'primary')) : '') +
         row('데이터 내보내기', 'JSON 장부 (사진 파일 별도 백업)', `<a class="btn" href="/api/export">다운로드</a>`) +
         `<div class="muted version">NUNI RENT v${esc(S.D.version || '')}</div>`,
     )
@@ -49,6 +54,7 @@ pages.more = { title: '운영 관리', render: morePage };
 pages.options = { title: '선택지 관리', render: optionsPage };
 
 Object.assign(actions, {
+  install: () => install(),
   'opt-new': (kind) => {
     const last = Math.max(0, ...list('options').filter((o) => o.kind === kind).map((o) => o.position));
     form(lab(kind) + ' 추가', [field('value', '이름', 'text', null, true)], {}, (x) =>

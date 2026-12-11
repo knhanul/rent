@@ -14,6 +14,8 @@ const ERRORS = {
   nuni_unavailable: '누니 ID 서버에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.',
   nuni_error: '누니 ID 로그인 중 오류가 났어요.',
   not_configured: '누니 ID 로그인이 아직 설정되지 않았어요.',
+  share_login: '로그인한 뒤 다시 공유해 주세요.',
+  share_failed: '공유받은 파일을 처리하지 못했어요. 로그인 후 다시 공유해 주세요.',
 };
 
 function render() {

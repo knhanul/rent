@@ -74,12 +74,14 @@ async def read_upload(upload):
 
 
 def store(s, raw, *, user_id, kind='photo', unit_id=None, lease_id=None, title='', category='', purpose='',
-          captured_at='', note='', original_name=''):
+          captured_at='', note='', original_name='', doc_type=None):
     """파일을 저장하고 {id, duplicate, key}를 돌려준다.
 
     호출한 쪽의 트랜잭션 안에서 실행된다. 호출한 쪽은 커밋까지 끝낸 뒤, 그 사이 실패하면
     새로 저장된 파일(duplicate=False)을 remove_stored(key)로 지워야 한다.
     """
+    if kind == 'auto':  # 수집함: PDF면 문서, 아니면 사진
+        kind = 'document' if raw[:5] == b'%PDF-' else 'photo'
     if kind not in ('photo', 'document'):
         fail('파일 유형을 확인하세요.')
     if len(title) > 200 or len(note) > 20000 or len(category) > 80 or len(purpose) > 80:
@@ -108,6 +110,7 @@ def store(s, raw, *, user_id, kind='photo', unit_id=None, lease_id=None, title='
                 width=width,
                 height=height,
                 kind=kind,
+                doc_type=doc_type,
                 unit_id=unit_id,
                 lease_id=lease_id,
                 title=title.strip(),

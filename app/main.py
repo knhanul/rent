@@ -1,13 +1,16 @@
 """NUNI RENT 웹 앱 진입점: 보안 헤더, 라우터 연결, 정적 파일."""
+import hashlib
+import json
+
 from fastapi import Depends, FastAPI
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from .config import APP_VERSION, ORIGIN, ROOT, TODAY  # noqa: F401  (TODAY: 테스트에서 사용)
 from .core import conn
-from .routes import auth, conversations, data, files, importer, ledger
+from .routes import auth, conversations, data, files, importer, intake, ledger
 
 app = FastAPI(title='NUNI RENT', version=APP_VERSION, docs_url=None, redoc_url=None)
 
@@ -20,7 +23,8 @@ CSP = (
 @app.middleware('http')
 async def security(req, call_next):
     # 다른 사이트에서 보낸 쓰기 요청 차단 (쿠키 로그인 보호)
-    if req.method not in ('GET', 'HEAD', 'OPTIONS'):
+    # /share-target 은 안드로이드 공유 시트가 보내므로 Origin 이 없거나 다를 수 있다(로그인은 여전히 필요).
+    if req.method not in ('GET', 'HEAD', 'OPTIONS') and req.url.path != '/share-target':
         origin = req.headers.get('origin')
         expected = ORIGIN or str(req.base_url).rstrip('/')
         if (origin and origin != expected) or req.headers.get('sec-fetch-site') == 'cross-site':
@@ -49,8 +53,42 @@ def healthz(s=Depends(conn)):
     return {'ok': True, 'version': APP_VERSION}
 
 
-for module in (auth, data, ledger, files, conversations, importer):
+for module in (auth, data, ledger, files, conversations, importer, intake):
     app.include_router(module.router)
+
+
+# ── PWA ─────────────────────────────────────────────────
+STATIC = ROOT / 'static'
+SHELL_ASSETS = ['/'] + sorted(
+    '/static/' + p.relative_to(STATIC).as_posix()
+    for p in STATIC.rglob('*')
+    if p.is_file() and p.suffix in ('.js', '.css', '.png', '.webmanifest') and p.name != 'sw.js'
+)
+
+
+def _build_id():
+    """정적 파일 내용이 바뀌면 값이 바뀐다 → 서비스워커가 새 버전을 설치."""
+    h = hashlib.sha256(APP_VERSION.encode())
+    for p in sorted(STATIC.rglob('*')):
+        if p.is_file():
+            h.update(p.relative_to(STATIC).as_posix().encode())
+            h.update(p.read_bytes())
+    return APP_VERSION + '-' + h.hexdigest()[:10]
+
+
+SW_SOURCE = (
+    (STATIC / 'sw.js').read_text(encoding='utf-8').replace('__BUILD__', _build_id()).replace('__ASSETS__', json.dumps(SHELL_ASSETS))
+)
+
+
+@app.get('/sw.js')
+def service_worker():
+    return Response(SW_SOURCE, media_type='text/javascript', headers={'Cache-Control': 'no-cache'})
+
+
+@app.get('/manifest.webmanifest')
+def manifest():
+    return FileResponse(STATIC / 'manifest.webmanifest', media_type='application/manifest+json', headers={'Cache-Control': 'no-cache'})
 
 
 @app.get('/')

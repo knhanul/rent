@@ -27,7 +27,8 @@ function convList(unitId) {
           <div class="actions">${btn('보기', 'conv:' + c.id)}</div></div>`;
       })
       .join('') || empty('등록된 대화가 없습니다.');
-  return card('세입자 대화', body, btn('대화 등록', 'conv-new:' + (unitId || ''), 'primary'));
+  const capture = unitId ? btn('캡처 등록', 'quick:conversation:' + unitId, 'primary') : btn('캡처 등록', 'nav:inbox', 'primary');
+  return card('세입자 대화', body, btn('직접 입력', 'conv-new:' + (unitId || '')) + capture);
 }
 
 function bubble(m) {
@@ -48,13 +49,16 @@ export async function openConversation(id) {
       return day + bubble(m);
     })
     .join('');
+  const captures = c.captures.length
+    ? `<div class="captures">${c.captures.map((id, i) => `<a href="/api/files/${id}/content" target="_blank" rel="noopener"><img src="/api/files/${id}/content?thumb=true" alt="캡처 ${i + 1}" loading="lazy"></a>`).join('')}</div>`
+    : '';
   const summary = c.summary
     ? `<p class="summary break">${c.summary_source === 'ai' ? '<span class="badge warn">AI 요약</span>' : '<span class="badge">요약</span>'}${esc(c.summary)}</p>`
     : '';
   modal(
     c.title || c.topic || '대화',
     `<div class="card"><div class="muted">${esc(c.lease_id ? leaseName(c.lease_id) : unitName(c.unit_id))} ·${esc(lab(c.channel))}${c.topic ? ' · ' + esc(c.topic) : ''}</div>
-    ${summary}<div class="chat">${chat || '<div class="empty">메시지가 없습니다.</div>'}</div>
+    ${summary}${captures}<div class="chat">${chat || '<div class="empty">메시지가 없습니다.</div>'}</div>
     <div class="actions">${btn('정보 수정', 'conv-edit:' + id)}${btn('메시지 추가', 'conv-msg:' + id, 'primary')}</div></div>`,
   );
   return c;
@@ -100,7 +104,7 @@ Object.assign(actions, {
       [...convFields(unitId), ...messageFields],
       { channel: 'sms', direction: 'in', sent_date: today(), lease_id: unitId ? active(unitId)?.id : '' },
       (x) => saveAndReopen(api('/conversations', 'POST', { ...x, unit_id: unitId || x.unit_id })),
-      '<div class="notice full">대화 묶음을 만들고 첫 메시지를 함께 기록합니다. 캡처 이미지 등록은 다음 버전에서 추가됩니다.</div>',
+      '<div class="notice full">대화 묶음을 만들고 첫 메시지를 직접 기록합니다. 카카오톡·문자 캡처 이미지는 \'캡처 등록\'으로 올리세요.</div>',
     );
   },
   'conv-msg': (k) =>

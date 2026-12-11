@@ -8,7 +8,7 @@ from sqlalchemy import func, select, update
 
 from ..core import add, auth, clean, conn, fail, one, record, rows
 from ..db import conversation_messages as msgs
-from ..db import conversations, leases, now, units
+from ..db import conversations, leases, links, now, units
 
 router = APIRouter()
 
@@ -71,6 +71,16 @@ def get_conversation(id: int, s=Depends(conn), u=Depends(auth)):
     conv['messages'] = rows(
         s, select(msgs).where(msgs.c.conversation_id == id).order_by(msgs.c.seq, msgs.c.id)
     )
+    # 대화에 연결된 원본 캡처 이미지 (등록 순서)
+    conv['captures'] = [
+        r['a_id']
+        for r in rows(
+            s,
+            select(links.c.a_id)
+            .where(links.c.a_type == 'file', links.c.b_type == 'conversation', links.c.b_id == id)
+            .order_by(links.c.id),
+        )
+    ]
     return conv
 
 

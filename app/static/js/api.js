@@ -21,7 +21,9 @@ export async function api(path, method = 'GET', body) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     if (r.status === 401 && !path.startsWith('/auth/')) onUnauthorized();
-    throw Error(typeof j.detail === 'string' ? j.detail : '요청을 처리하지 못했습니다.');
+    const err = Error(typeof j.detail === 'string' ? j.detail : '요청을 처리하지 못했습니다.');
+    err.status = r.status; // 연결 실패는 status 없음
+    throw err;
   }
   return j;
 }

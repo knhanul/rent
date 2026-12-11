@@ -18,13 +18,16 @@
 app/config.py          환경 설정, 버전(APP_VERSION)
 app/db.py              전체 스키마(SQLAlchemy Core), init_db / reset_db / schema_problems
 app/core.py            DB 세션(요청=트랜잭션), 인증, 입력 검증 clean(), 변경 이력 record()
-app/routes/*.py        API (auth, data, ledger, files, conversations, importer)
+app/routes/*.py        API (auth, data, ledger, files, conversations, importer, intake=통합 수집함·공유)
 app/services/storage.py  모든 업로드가 쓰는 원본 저장(SHA-256 중복 재사용, EXIF, 미리보기)
 app/services/links.py    업무 연결(다대다) — 파일을 복제하지 않고 연결만 추가
 app/static/js/         빌드 없는 ES 모듈. view.js 등록부(pages, roomTabs, actions)에 각 pages/*.js가 등록
+                       upload.js(파일 선택·한 장씩 업로드), pwa.js(서비스워커·공유 처리), prefs.js(기기 편의 설정)
+app/static/sw.js       서비스워커(화면 파일 네트워크 우선, 공유 파일 임시 보관). main.py가 빌드 id를 넣어 /sw.js로 제공
 tests/                 pytest (SQLite 기본, TEST_DATABASE_URL로 PostgreSQL), tests/ui/ Playwright 점검
 ```
 - 프런트 버튼은 `data-action="이름:값:값"` → `actions[이름]`. 새 화면은 `pages.이름 = {title, render, load?}`, 호실 탭은 `addRoomTab({key,label,render,load?})`.
+- 자료 등록은 모두 수집함 묶음(`intake_batches`)을 거친다: 호실 화면에서 바로 등록할 때도 `startBatch(pickFiles(), {source:'room', doc_type, unit_id})`. `pickFiles()`는 클릭 처리 안에서 await 전에 불러야 한다.
 - `/api/data`는 작은 기본 장부만 준다. 계속 쌓이는 자료(사진·대화·이력·AI)는 화면별 API + `load()`.
 - 사용자 값은 항상 `esc()`. CSP가 인라인 스크립트·인라인 style 속성을 막는다(클래스 사용).
 

@@ -764,3 +764,225 @@ pre {
   text-decoration: line-through;
   color: var(--muted);
 }
+
+/* ── v0.6 수집함 ─────────────────────────────────────── */
+.bottomnav .symbol,
+.nav .symbol {
+  position: relative;
+}
+.navcount {
+  position: absolute;
+  top: -6px;
+  right: -14px;
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #d9480f;
+  color: #fff;
+  font-size: 0.68rem;
+  line-height: 17px;
+  text-align: center;
+}
+.bigactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bigactions button {
+  flex: 1 1 140px;
+  padding: 14px 10px;
+  font-size: 1rem;
+}
+.batchrow {
+  cursor: pointer;
+  justify-content: flex-start;
+  gap: 12px;
+}
+.batchrow .grow {
+  flex: 1;
+  min-width: 0;
+}
+.batchrow .badge {
+  margin-left: 6px;
+}
+.thumb {
+  width: 56px;
+  height: 56px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.thumb.pdf,
+.tile .pdf {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #eef3f5;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.summaryline {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.missing {
+  color: #c92a2a;
+}
+.sticky {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 8px;
+}
+.tile {
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #fff;
+}
+.tile.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px #b9ddd7;
+}
+.tilepick {
+  display: block;
+  position: relative;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #eef3f5;
+}
+.tilepick img,
+.tilepick .pdf {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+.tile .num {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  background: rgba(24, 44, 53, 0.75);
+  color: #fff;
+  border-radius: 9px;
+  padding: 0 7px;
+  font-size: 0.75rem;
+}
+.tile.selected .num {
+  background: var(--accent);
+}
+.tile .reused {
+  position: absolute;
+  bottom: 4px;
+  left: 4px;
+}
+.tilebar {
+  display: flex;
+  flex-wrap: wrap;
+}
+.tilebar button,
+.tilebar .btn {
+  flex: 1;
+  padding: 6px 2px;
+  font-size: 0.78rem;
+  border-radius: 0;
+  border: 0;
+  text-align: center;
+}
+.sharedtext {
+  margin-top: 10px;
+  padding: 10px;
+  background: #eef3f5;
+  border-radius: 10px;
+  white-space: pre-wrap;
+}
+.chip.pick {
+  padding: 8px 13px;
+  font-size: 0.92rem;
+  min-width: 52px;
+}
+.chip.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+.chip.recent {
+  border-style: dashed;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.picker {
+  align-items: center;
+  margin: 4px 0 8px;
+}
+.floorrow {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.floorrow .floor {
+  flex: none;
+  width: 34px;
+  padding-top: 13px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.floorrow .chips {
+  flex: 1;
+}
+.batchfoot {
+  margin: 4px 0 18px;
+}
+.batchfoot .primary {
+  flex: 2;
+}
+button.danger {
+  color: #c92a2a;
+}
+.bar {
+  height: 8px;
+  background: #eef3f5;
+  border-radius: 4px;
+  overflow: hidden;
+  margin: 8px 0;
+}
+.bar span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.2s;
+}
+.captures {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  margin-bottom: 10px;
+}
+.captures img {
+  height: 96px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+}
+.batchrow strong {
+  display: inline;
+}
+.bigactions.small {
+  margin-top: 10px;
+}
+.bigactions.small button {
+  flex: 1 1 90px;
+  padding: 10px 8px;
+  font-size: 0.9rem;
+}
+.batchfoot button {
+  white-space: nowrap;
+}

@@ -58,6 +58,14 @@ sudo /srv/rent/deploy.sh <커밋>
 
 ## 확인
 `curl -fsS https://rent.nuni.co.kr/healthz`
+`curl -fsSI https://rent.nuni.co.kr/sw.js` · `curl -fsS https://rent.nuni.co.kr/manifest.webmanifest` (v0.6 1단계부터)
+
+## 스마트폰 앱 설치와 공유 (v0.6 1단계부터)
+- 갤럭시 크롬에서 https://rent.nuni.co.kr 로그인 → 더보기의 **앱 설치**(없으면 크롬 메뉴 ⋮ → **홈 화면에 추가** / **앱 설치**). 두 사람 모두 각자 폰에서.
+- 설치하면 갤러리·카카오톡 사진·캡처의 **공유** 메뉴에 '누니렌트'가 나온다. 공유하면 앱이 열리면서 수집함에 묶음이 생기고, 유형·호실을 골라 등록한다. 공유 메뉴에 안 보이면 앱을 지웠다가 다시 설치(공유 대상은 설치할 때 등록됨).
+- 로그인이 풀린 상태에서 공유하면 파일은 폰 안에 잠시 남아 있다가, 로그인하면 자동으로 올라간다.
+- 서비스워커는 HTTPS에서만 동작한다(운영은 Caddy TLS로 충족). `/sw.js` 는 앱이 직접 응답하며(`no-cache`, 매번 새 버전 확인) 화면 파일이 바뀌면 서비스워커 캐시 이름도 바뀐다.
+- 공유 파일은 한 장씩 올리므로 Caddy 업로드 한도(25MB)는 파일 한 개 기준이다. 서비스워커가 없을 때의 대비 경로(`/share-target` 직접 전송)는 여러 장 합계가 25MB를 넘으면 실패할 수 있다.
 
 ## 도메인
 - 2026-12-10 11:16 KST: DNS A `rent` → 51.79.248.184 확인 후 Caddy 에 rent 사이트 켬. Let's Encrypt 인증서 발급 성공, 외부에서 https://rent.nuni.co.kr 정상.

@@ -88,6 +88,7 @@ addRoomTab({
 addRoomTab({
   key: 'tasks',
   label: '시설·일정',
-  render: (id) => entityList('tasks', list('tasks').filter((x) => x.unit_id === id), btn('업무 추가', 'new:tasks:' + id)),
+  render: (id) =>
+    entityList('tasks', list('tasks').filter((x) => x.unit_id === id), btn('업무 추가', 'new:tasks:' + id) + btn('수리 사진 등록', 'quick:repair:' + id)),
 });
 
