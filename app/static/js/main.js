@@ -17,6 +17,8 @@ import './pages/utilities.js';
 import './pages/photos.js';
 import './pages/conversations.js';
 import './pages/history.js';
+import './pages/timeline.js';
+import './pages/links.js';
 import './pages/more.js';
 import './pages/importer.js';
 import './pages/inbox.js';

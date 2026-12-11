@@ -136,6 +136,27 @@ def summarize(id: int, s=Depends(conn), u=Depends(auth)):
     return r
 
 
+@router.get('/api/conversations/{id}/renewal-suggest')
+def renewal_suggestion(id: int, s=Depends(conn), u=Depends(auth)):
+    one(s, conversations, id)
+    return {'suggestion': ai.latest_renewal(s, id)}
+
+
+@router.post('/api/conversations/{id}/renewal-suggest')
+def suggest_renewal(id: int, s=Depends(conn), u=Depends(auth)):
+    """대화에서 갱신 의사를 AI가 '제안'만 한다. 갱신 기록은 사용자가 확인 후 /api/renewals 로 저장한다."""
+    conv = one(s, conversations, id)
+    ai.ensure_available(s, fail)
+    try:
+        r = ai.suggest_renewal(s, id, u['id'])
+    except AIError as e:
+        s.commit()
+        fail(str(e), 502)
+    if not r.get('reused'):
+        record(s, u, 'conversations', id, 'renewal_suggest', 'AI 갱신 의사 제안(미확정)', conv['unit_id'])
+    return {'suggestion': r}
+
+
 @router.post('/api/conversations/{id}/messages')
 def create_message(id: int, v: dict, s=Depends(conn), u=Depends(auth)):
     conv = one(s, conversations, id, True)

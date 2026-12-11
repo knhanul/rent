@@ -73,7 +73,7 @@ pages.rooms = { title: '호실 관리', render: roomsPage };
 pages.room = { title: '호실 상세', render: roomPage };
 
 // 탭 순서: 각 모듈이 등록하는 순서와 무관하게 이 목록 순서를 따른다.
-export const TAB_ORDER = ['summary', 'leases', 'renewal', 'charges', 'messages', 'photos', 'utilities', 'tasks', 'settlement', 'history'];
+export const TAB_ORDER = ['summary', 'leases', 'renewal', 'charges', 'messages', 'photos', 'utilities', 'tasks', 'settlement', 'timeline', 'history'];
 export function addRoomTab(tab) {
   roomTabs.push(tab);
   roomTabs.sort((a, b) => TAB_ORDER.indexOf(a.key) - TAB_ORDER.indexOf(b.key));

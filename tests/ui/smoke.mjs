@@ -85,7 +85,7 @@ await page.waitForSelector('.chat .bubble:has-text("이번 달 월세")');
 await click('#modal [data-action=close]');
 await settle();
 const convCount = await page.locator('.convrow').count();
-if (convCount !== 2) errors.push('expected 2 conversations, got ' + convCount);
+if (convCount !== 3) errors.push('expected 3 conversations, got ' + convCount);
 // 선택지 추가
 await act('opt-new:photo_category');
 await page.fill('#field-value', '베란다');
@@ -236,6 +236,51 @@ await act('settle:');
 await page.waitForSelector('#settle-meters');
 if (!(await page.locator('#settle-meters').textContent())) errors.push('settlement meter summary empty');
 await click('#modal [data-action=close]');
+// ── 4단계: 만기 예정 목록 → 대화에서 AI 의사 찾기(제안) → 확인하고 기록 → 연결 자료 ──
+await act('nav:renewals');
+await page.waitForSelector('h3.bucket');
+if (!(await page.locator('h3.bucket:has-text("31~60일")').count())) errors.push('expiry bucket missing');
+await click('[data-action^="renewconv:"]');
+await page.waitForSelector('#modal .card:has-text("재계약 문의") [data-action^="renewai:"]');
+await click('#modal .card:has-text("재계약 문의") [data-action^="renewai:"]');
+await page.waitForSelector('#modal .suggest:has-text("갱신 희망")', { timeout: 15000 });
+await snap('renewal-ai');
+{
+  const before = await page.evaluate(() => fetch('/api/data').then((r) => r.json()).then((d) => d.renewals.length));
+  if (before !== 0) errors.push('AI suggestion must not create a renewal record');
+}
+await click('[data-action^="renewfromai:"]');
+await page.waitForSelector('#field-intent');
+if ((await page.inputValue('#field-intent')) !== 'renew') errors.push('AI intent not prefilled');
+await click('#dialogform button[type=submit]');
+await page.waitForSelector('.renewcard .badge:has-text("갱신 희망")');
+if (!(await page.locator('.renewcard .badge:has-text("계약서 미작성")').count())) errors.push('contract badge missing');
+await snap('renewals');
+await click('[data-action^="links:renewal."]');
+await page.waitForSelector('#modal .linkrow:has-text("재계약 문의")');
+await click('#modal [data-action=close]');
+// 수리 업무에 사진 연결
+await act('nav:rooms');
+await settle();
+await click('button.room:has-text("301")');
+await settle();
+await click('.tabs button:has-text("시설")');
+await page.waitForSelector('[data-action^="links:task."]');
+await click('[data-action^="links:task."]');
+await page.waitForSelector('#modal [data-action^="linkadd:task."][data-action*=":file."]');
+await click('#modal [data-action^="linkadd:task."][data-action*=":file."]');
+await page.waitForSelector('#modal .linkrow .linkthumb');
+await snap('task-links');
+await click('#modal [data-action=close]');
+// 업무 이력: 종류 필터
+await click('.tabs button:has-text("업무 이력")');
+await page.waitForSelector('.tl');
+await snap('timeline');
+await click('[data-action="tl:kind:renewal"]');
+await page.waitForSelector('[data-action="tl:kind:renewal"].on');
+const tlAll = await page.locator('.tl').count();
+const tlRenew = await page.locator('.tl.tl-renewal').count();
+if (!tlRenew || tlAll !== tlRenew) errors.push(`timeline filter: ${tlRenew}/${tlAll}`);
 // ── PWA: 서비스워커 등록 → 공유 받기(share_target) → 수집함 묶음 ──
 await page.goto(base + '/');
 await page.waitForSelector('.stats');

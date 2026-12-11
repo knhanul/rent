@@ -59,6 +59,12 @@ with db.Session.begin() as s:
     for i, (d, body) in enumerate([('in', '보일러가 안 켜져요'), ('out', '내일 오전에 기사님 방문합니다'), ('memo', '통화로 시간 확정')]):
         add(s, db.conversation_messages, dict(conversation_id=conv, seq=(i + 1) * 1000, direction=d, sent_date=today,
                                               sent_time=f'10:0{i}', body=body, user_id=uid))
+    conv2 = add(s, db.conversations, dict(unit_id=rooms['301'], lease_id=lease, channel='kakao', topic='계약 갱신',
+                                          title='재계약 문의', user_id=uid, last_message_date=today))
+    for i, (d, body) in enumerate([('out', '계약 만기가 다가와서 연락드려요'), ('in', '네 재계약 할게요. 조건은 그대로면 좋겠어요')]):
+        add(s, db.conversation_messages, dict(conversation_id=conv2, seq=(i + 1) * 1000, direction=d, sent_date=today,
+                                              sent_time=f'11:0{i}', body=body, user_id=uid))
+    add(s, db.tasks, dict(unit_id=rooms['301'], title='욕실 배수구 수리', kind='수리', status='open', due_date=today))
 # 업로드 점검용 사진 3장 (서로 다른 색 → 서로 다른 파일)
 for i, rgb in enumerate([(200, 80, 80), (80, 200, 80), (80, 80, 200), (200, 200, 80), (80, 200, 200)], 1):
     Image.new('RGB', (240, 320), rgb).save(work / f'upload{i}.jpg', 'JPEG')
@@ -77,7 +83,10 @@ _n = {'img': 0}
 def fake_post(url, body, headers, timeout):
     req = json.loads(body)
     parts = req['contents'][0]['parts']
-    if '계량기' in parts[0]['text']:  # 직전(01234)보다 작은 값 → 저장 시 경고 확인
+    if '계약 갱신(재계약)' in parts[0]['text']:
+        out = {'intent': 'renew', 'evidence': ['네 재계약 할게요.'], 'proposed_deposit': None, 'proposed_rent': None,
+               'proposed_fee': None, 'move_out_date': None, 'note': '세입자가 재계약 의사를 밝힘'}
+    elif '계량기' in parts[0]['text']:  # 직전(01234)보다 작은 값 → 저장 시 경고 확인
         out = {'value': '01200', 'unit_label': 'kWh', 'meter_no': 'M-1', 'note': ''}
     elif '고지서' in parts[0]['text']:
         out = {'provider': '한국전력공사', 'customer_no': '1234', 'period_start': '2026-11-01', 'period_end': '2026-11-30',

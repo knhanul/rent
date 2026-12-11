@@ -18,7 +18,9 @@ function settlementList(unitId) {
         row(
           leaseName(s.lease_id),
           `${s.move_date} · 보증금 ${money(s.deposit)} · 반환 ${money(s.refund)} · ${lab(s.status)}`,
-          btn('정산서', 'settlementview:' + s.id) + (s.status === 'draft' ? btn('확정', 'finalize:' + s.id) : ''),
+          btn('정산서', 'settlementview:' + s.id) +
+            btn('연결 자료', `links:settlement.${s.id}.${lease(s.lease_id)?.unit_id}`) +
+            (s.status === 'draft' ? btn('확정', 'finalize:' + s.id) : ''),
         ),
       )
       .join('') || empty();

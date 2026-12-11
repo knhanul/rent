@@ -129,7 +129,12 @@ export function entityList(k, rs, actions = '') {
     rs
       .map((r) => {
         const [title, sub] = describe(k, r);
-        const extra = k === 'leases' && r.status === 'planned' ? btn('활성화', 'activate:' + r.id) : '';
+        const extra =
+          k === 'leases' && r.status === 'planned'
+            ? btn('활성화', 'activate:' + r.id)
+            : k === 'tasks'
+              ? btn('연결 자료', `links:task.${r.id}.${r.unit_id}`)
+              : '';
         return row(title, sub, btn('수정', 'edit:' + k + ':' + r.id) + extra);
       })
       .join('') || empty();

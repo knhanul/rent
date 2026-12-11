@@ -643,3 +643,99 @@ def summarize(s, conv_id, user_id):
         values['title'] = result['title']
     s.execute(update(conversations).where(conversations.c.id == conv_id).values(**values))
     return result
+
+
+# ── 갱신 의사 제안(대화 텍스트) ─────────────────────────────────
+# AI는 제안만 한다: 결과는 ai_jobs 에만 두고, 사용자가 '이 의사로 기록'을 눌러 확인·수정해야 갱신 이력에 남는다.
+RENEWAL_VERSION = 'renew-1'
+RENEWAL_INTENTS = ['unknown', 'thinking', 'renew', 'negotiating', 'leave']
+RENEWAL_PROMPT = """다음은 원룸 임대인(관리자)과 세입자의 대화 기록이다. 계약 갱신(재계약)에 대한 세입자의 의사를 기록에 적힌 말만으로 판단하라.
+- intent: unknown(갱신 이야기가 없거나 분명하지 않음) / thinking(고민 중, 나중에 알려 주겠다) / renew(계속 살겠다, 재계약하겠다)
+  / negotiating(조건(보증금·월세·관리비·기간)을 바꾸자고 협의 중) / leave(나가겠다, 이사 간다). 애매하면 unknown.
+- evidence: 판단 근거가 된 세입자 메시지 원문을 그대로 1~3개(고치거나 줄이지 않는다). 없으면 빈 목록.
+- proposed_deposit, proposed_rent, proposed_fee: 대화에서 서로 말한 새 조건 금액(원 단위 정수). 없으면 null.
+- move_out_date: 세입자가 말한 퇴실(이사) 날짜를 YYYY-MM-DD로. 연도가 없거나 불분명하면 null.
+- note: 판단 이유 한두 문장. 기록에 없는 내용을 추측하지 않는다."""
+RENEWAL_SCHEMA = {
+    'type': 'OBJECT',
+    'properties': {
+        'intent': {'type': 'STRING', 'enum': RENEWAL_INTENTS},
+        'evidence': {'type': 'ARRAY', 'items': {'type': 'STRING'}},
+        'proposed_deposit': {'type': 'INTEGER', 'nullable': True},
+        'proposed_rent': {'type': 'INTEGER', 'nullable': True},
+        'proposed_fee': {'type': 'INTEGER', 'nullable': True},
+        'move_out_date': {'type': 'STRING', 'nullable': True},
+        'note': {'type': 'STRING'},
+    },
+    'required': ['intent', 'evidence', 'note'],
+}
+
+
+def _squash(t):
+    return re.sub(r'\s+', '', str(t or ''))
+
+
+def validate_renewal(data, bodies):
+    """형식 검증 + 근거 문장이 실제 메시지에 있는지 확인(없는 문장은 버린다)."""
+    if not isinstance(data, dict) or data.get('intent') not in RENEWAL_INTENTS:
+        raise ValueError('갱신 의사 결과 형식이 올바르지 않습니다.')
+    joined = [_squash(b) for b in bodies]
+    ev = [str(e)[:500] for e in (data.get('evidence') or []) if isinstance(e, str) and _squash(e)]
+    kept = [e for e in ev if any(_squash(e) in b for b in joined)]
+
+    def money(k):
+        x = data.get(k)
+        if isinstance(x, str):
+            x = re.sub(r'[,\s원]', '', x)
+            x = int(x) if x.isdigit() else None
+        return x if isinstance(x, int) and not isinstance(x, bool) and 0 <= x <= 10**11 else None
+
+    return dict(intent=data['intent'], evidence=kept, dropped_evidence=len(ev) - len(kept),
+                proposed_deposit=money('proposed_deposit'), proposed_rent=money('proposed_rent'), proposed_fee=money('proposed_fee'),
+                move_out_date=_iso(data.get('move_out_date')), note=_text(data.get('note'), 1000))
+
+
+def suggest_renewal(s, conv_id, user_id):
+    ms = s.execute(
+        select(conversation_messages).where(conversation_messages.c.conversation_id == conv_id)
+        .order_by(conversation_messages.c.seq.desc(), conversation_messages.c.id.desc()).limit(300)
+    ).mappings().all()
+    if not ms:
+        raise AIError('메시지가 없는 대화입니다.')
+    who = {'in': '세입자', 'out': '관리자', 'memo': '메모'}
+    ms = list(reversed(ms))
+    lines = [f"[{m['sent_date'] or '날짜 미상'} {m['sent_time'] or m['time_text'] or ''}] {who[m['direction']]}: {m['body']}" for m in ms]
+    text = (RENEWAL_PROMPT + '\n대화 기록:\n' + '\n'.join(lines))[-60000:]
+    h = hashlib.sha256((RENEWAL_VERSION + text).encode()).hexdigest()
+    same = s.execute(select(ai_jobs).where(ai_jobs.c.kind == 'renewal', ai_jobs.c.input_hash == h, ai_jobs.c.status == 'done')
+                     .order_by(ai_jobs.c.id.desc())).mappings().first()
+    if same:  # 대화가 그대로면 다시 호출하지 않는다
+        return dict(same['result'], job_id=same['id'], reused=True)
+    base = dict(kind='renewal', provider='gemini', model=gemini.settings()['model'], prompt_version=RENEWAL_VERSION,
+                input_hash=h, user_id=user_id, started_at=now(), attempts=1)
+    try:
+        data, raw, u = gemini.generate([{'text': text}], RENEWAL_SCHEMA, timeout=90)
+        try:
+            result = validate_renewal(data, [m['body'] for m in ms if m['direction'] == 'in'] or [m['body'] for m in ms])
+        except ValueError as e:
+            raise AIError(str(e), raw=raw, usage=u)
+    except AIError as e:
+        s.execute(ai_jobs.insert().values(**base, status='failed', error=str(e)[:2000], response_raw=e.raw[:20000],
+                                          result={'conversation_id': conv_id},
+                                          input_tokens=e.usage.get('input_tokens', 0), output_tokens=e.usage.get('output_tokens', 0),
+                                          cost_usd_micro=gemini.cost_micro(e.usage), finished_at=now()))
+        raise
+    result['conversation_id'] = conv_id
+    result['messages'] = len(ms)
+    job = s.execute(ai_jobs.insert().values(**base, status='done', result=result, response_raw=raw[:20000], input_tokens=u['input_tokens'],
+                                            output_tokens=u['output_tokens'], cost_usd_micro=gemini.cost_micro(u), finished_at=now())
+                    ).inserted_primary_key[0]
+    return dict(result, job_id=job, reused=False)
+
+
+def latest_renewal(s, conv_id):
+    for j in s.execute(select(ai_jobs).where(ai_jobs.c.kind == 'renewal', ai_jobs.c.status == 'done')
+                       .order_by(ai_jobs.c.id.desc()).limit(200)).mappings():
+        if (j['result'] or {}).get('conversation_id') == conv_id:
+            return dict(j['result'], job_id=j['id'], created_at=str(j['created_at']))
+    return None

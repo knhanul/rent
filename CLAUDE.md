@@ -25,6 +25,7 @@ app/services/gemini.py   Gemini REST 호출(urllib, 재시도, 사용량). 테�
 app/services/ai.py       ai_jobs 작업(대화 추출·요약), 백그라운드 처리기 WORKER, 확인 화면 데이터 review()
 app/services/convmerge.py 캡처 간 겹침·중복 의심 판단과 날짜·시각 해석(AI가 아닌 코드)
 app/services/meters.py   검침값 점검 규칙(직전보다 작음·급증·계약 연결 등, AI 아님). app/routes/utilities.py 검침 점검·고객번호 변경
+app/routes/work.py       업무 연결 API(/api/links, 직접 만든 'manual' 연결만 해제)와 호실 통합 업무 이력(/api/units/{id}/timeline)
 app/static/js/         빌드 없는 ES 모듈. view.js 등록부(pages, roomTabs, actions)에 각 pages/*.js가 등록
                        upload.js(파일 선택·한 장씩 업로드), pwa.js(서비스워커·공유 처리), prefs.js(기기 편의 설정)
 app/static/sw.js       서비스워커(화면 파일 네트워크 우선, 공유 파일 임시 보관). main.py가 빌드 id를 넣어 /sw.js로 제공
@@ -34,6 +35,7 @@ tests/                 pytest (SQLite 기본, TEST_DATABASE_URL로 PostgreSQL), 
 - 자료 등록은 모두 수집함 묶음(`intake_batches`)을 거친다: 호실 화면에서 바로 등록할 때도 `startBatch(pickFiles(), {source:'room', doc_type, unit_id})`. `pickFiles()`는 클릭 처리 안에서 await 전에 불러야 한다.
 - AI 결과는 `ai_jobs.result`에만 둔다. 장부에는 확인 화면에서 사용자가 보낸 값(`register`의 `messages`)만 저장한다. 테스트는 `AI_WORKER=0` + `ai.run_pending()`.
 - `/api/data`는 작은 기본 장부만 준다. 계속 쌓이는 자료(사진·대화·이력·AI)는 화면별 API + `load()`.
+- `data-action`은 값 두 칸(k, z)만 넘긴다. 더 필요하면 `종류.번호.호실`처럼 점으로 묶는다(pages/links.js).
 - 저장 전 사용자 확인이 필요한 경고는 HTTP 428 → 화면이 `confirm()` 후 `confirm_warnings: true`로 다시 보낸다(`ui.js` form, 수집함 등록).
 - 사용자 값은 항상 `esc()`. CSP가 인라인 스크립트·인라인 style 속성을 막는다(클래스 사용).
 

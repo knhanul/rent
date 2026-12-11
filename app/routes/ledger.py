@@ -10,6 +10,7 @@ from ..core import add, auth, clean, conn, fail, one, record, rows
 from ..db import (
     allocations,
     charges,
+    conversations,
     leases,
     now,
     options,
@@ -25,8 +26,8 @@ from ..db import (
     utilities,
     utility_bills,
 )
-
 from ..services import meters
+from ..services.links import link
 
 router = APIRouter()
 
@@ -177,7 +178,8 @@ def edit(name: str, id: int, v: dict, s=Depends(conn), u=Depends(auth)):
 
 
 # ── 계약 갱신 ─────────────────────────────────────────────────
-INTENTS = ['unknown', 'thinking', 'renew', 'negotiating', 'leave']
+# 6개 상태: 미확인·고민 중·갱신 희망·조건 협의 중·퇴실 희망·갱신 완료(갱신 완료는 갱신 계약 확정 때 기록)
+INTENTS = ['unknown', 'thinking', 'renew', 'negotiating', 'leave', 'renewed']
 STAGES = ['open', 'negotiating', 'agreed', 'leave_planned', 'closed']
 RENEWAL_FIELDS = 'lease_id intent stage contact_date next_date proposed_deposit proposed_rent proposed_fee contract_written note assigned_to'
 
@@ -191,8 +193,8 @@ def renewal(v: dict, s=Depends(conn), u=Depends(auth)):
     old = s.execute(select(renewals).where(renewals.c.lease_id == lease['id'])).mappings().first()
     if old and old['stage'] == 'closed':
         fail('이미 종료된 갱신입니다.')
-    if x['stage'] == 'closed':
-        fail('종료는 갱신 확정 또는 퇴실 처리 기능을 이용하세요.')
+    if x['stage'] == 'closed' or x['intent'] == 'renewed':
+        fail('갱신 완료·종료는 갱신 계약 확정 또는 퇴실 정산 확정으로 기록됩니다.')
     if old:
         id = old['id']
         s.execute(update(renewals).where(renewals.c.id == id).values(**x, updated_at=now()))
@@ -214,6 +216,12 @@ def renewal(v: dict, s=Depends(conn), u=Depends(auth)):
             user_id=u['id'],
         ),
     )
+    # 근거 대화를 함께 고른 경우 연결(사용자가 고른 것만)
+    if v.get('conversation_id'):
+        conv = one(s, conversations, int(v['conversation_id']))
+        if conv['unit_id'] and conv['unit_id'] != lease['unit_id']:
+            fail('다른 호실의 대화는 연결할 수 없습니다.')
+        link(s, u['id'], 'conversation', conv['id'], 'renewal', id, 'manual')
     record(s, u, 'renewals', id, 'record', '갱신 의사 기록', lease['unit_id'], x)
     return {'id': id}
 
@@ -222,7 +230,7 @@ def renewal(v: dict, s=Depends(conn), u=Depends(auth)):
 def confirm(id: int, v: dict, s=Depends(conn), u=Depends(auth)):
     r = one(s, renewals, id, True)
     lease = one(s, leases, r['lease_id'], True)
-    if r['stage'] == 'closed' or lease['status'] != 'active' or r['intent'] != 'renew':
+    if r['stage'] == 'closed' or lease['status'] != 'active' or r['intent'] not in ('renew', 'negotiating'):
         fail('갱신 희망 상태의 활성 계약만 확정할 수 있습니다.')
     x = clean(leases, 'start_date end_date deposit rent fee agreed_total due_day note', v)
     if not x.get('start_date') or not x.get('end_date') or lease.get('end_date') and x['start_date'] <= lease['end_date']:
@@ -235,11 +243,13 @@ def confirm(id: int, v: dict, s=Depends(conn), u=Depends(auth)):
         s.execute(update(leases).where(leases.c.id == lease['id']).values(status='ended', updated_at=now()))
     validate(s, 'leases', x)
     new = add(s, leases, x)
-    s.execute(update(renewals).where(renewals.c.id == id).values(stage='closed', updated_at=now()))
+    written = v.get('contract_written') in (True, 'true', '1', 'on')
+    s.execute(update(renewals).where(renewals.c.id == id).values(intent='renewed', stage='closed', contract_written=written or r['contract_written'],
+                                                                 updated_at=now()))
     add(
         s,
         renewal_events,
-        dict(renewal_id=id, event_date=TODAY(), intent='renew', stage='closed', note='갱신 계약 생성', user_id=u['id']),
+        dict(renewal_id=id, event_date=TODAY(), intent='renewed', stage='closed', note='갱신 계약 생성', user_id=u['id']),
     )
     record(s, u, 'leases', new, 'renew', '갱신 계약 생성', lease['unit_id'], x)
     return {'id': new}

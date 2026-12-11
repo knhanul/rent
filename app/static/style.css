@@ -1066,3 +1066,45 @@ dl.pairs dd {
   flex-wrap: wrap;
   margin: 4px 0 8px;
 }
+
+/* ── 4단계: 갱신 만기 구간 · 연결 자료 · 업무 이력 ───────────── */
+h3.bucket {
+  margin: 16px 0 6px;
+  font-size: 0.95rem;
+  color: var(--muted);
+}
+.renewcard .badge {
+  margin-left: 4px;
+}
+.suggest blockquote {
+  margin: 6px 0;
+  padding: 6px 10px;
+  background: #f3f6f7;
+  border-radius: 6px;
+}
+.linkrow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.linkrow > .listrow {
+  flex: 1;
+}
+.linkthumb {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.tl {
+  border-left: 3px solid var(--line);
+  padding-left: 8px;
+}
+.tl-renewal,
+.tl-lease {
+  border-left-color: var(--accent);
+}
+.tl-task,
+.tl-settlement {
+  border-left-color: #c9822b;
+}

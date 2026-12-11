@@ -109,3 +109,7 @@ export function form(title, fs, values, submit, extra = '') {
     }
   };
 }
+
+// 고르기 칩(필터·선택). on 이면 강조
+export const chip = (label, act, on = false, extra = '') =>
+  `<button type="button" class="chip pick ${on ? 'on' : ''} ${extra}" data-action="${esc(act)}" aria-pressed="${on}">${esc(label)}</button>`;
