@@ -34,7 +34,7 @@ from ..services import links as linksvc
 
 router = APIRouter()
 
-LINKABLE = ('file', 'conversation', 'renewal', 'task', 'settlement')  # 화면에서 직접 연결하는 종류
+EVIDENCE = ('file', 'conversation')  # 직접 연결은 한쪽이 사진·문서 또는 대화여야 한다(근거 자료 ↔ 업무 기록)
 KIND_LABEL = {'electric': '전기', 'gas': '가스', 'water': '수도', 'other': '기타'}
 INTENT_LABEL = {'unknown': '미확인', 'thinking': '고민 중', 'renew': '갱신 희망', 'negotiating': '조건 협의 중',
                 'leave': '퇴실 희망', 'renewed': '갱신 완료'}
@@ -99,7 +99,8 @@ def list_links(type: str, id: int, s=Depends(conn), u=Depends(auth)):
 def create_link(v: dict, s=Depends(conn), u=Depends(auth)):
     """사용자가 고른 기록끼리 연결한다(같은 호실끼리만). 이미 있으면 그대로."""
     a_type, b_type = v.get('a_type'), v.get('b_type')
-    if a_type not in LINKABLE or b_type not in LINKABLE or a_type == b_type == 'file':
+    if a_type not in linksvc.TYPES or b_type not in linksvc.TYPES or a_type == b_type \
+            or not (a_type in EVIDENCE or b_type in EVIDENCE):
         fail('연결할 수 없는 항목입니다.')
     try:
         a_id, b_id = int(v.get('a_id')), int(v.get('b_id'))

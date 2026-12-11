@@ -29,8 +29,11 @@ CONV_VERSION = 'conv-1'
 SUMMARY_VERSION = 'sum-1'
 AI_BATCH_STATES = ('queued', 'analyzing', 'review', 'failed')
 # 수집함 자료 유형 → AI 작업 종류
-DOC_KIND = {'conversation': 'conversation', 'meter_electric': 'meter', 'meter_gas': 'meter', 'bill': 'bill'}
-VERSIONS = {'conversation': CONV_VERSION, 'meter': 'meter-1', 'bill': 'bill-1'}
+DOC_KIND = {'conversation': 'conversation', 'meter_electric': 'meter', 'meter_gas': 'meter', 'bill': 'bill',
+            'bank': 'bank', 'contract': 'contract', 'receipt': 'receipt'}
+VERSIONS = {'conversation': CONV_VERSION, 'meter': 'meter-1', 'bill': 'bill-1', 'bank': 'bank-1', 'contract': 'contract-1',
+            'receipt': 'receipt-1'}
+PDF_KINDS = ('bill', 'contract', 'receipt')  # 사진 외에 PDF도 읽는 종류
 
 CONV_PROMPT = """이 이미지는 스마트폰 메신저(카카오톡 또는 문자) 대화 화면 캡처다. 화면에 보이는 메시지를 위에서 아래 순서로 모두 옮겨라.
 규칙:
@@ -113,6 +116,65 @@ BILL_SCHEMA = {
     'type': 'OBJECT',
     'properties': {k: {'type': 'STRING', 'nullable': True} for k in
                    ('provider', 'customer_no', 'period_start', 'period_end', 'due_date', 'usage', 'usage_unit', 'billed_to', 'note')}
+    | {'amount': {'type': 'INTEGER', 'nullable': True}},
+    'required': ['amount'],
+}
+
+
+BANK_PROMPT = """이 이미지는 한국 은행 앱(또는 인터넷뱅킹)의 거래내역 화면 캡처다. 보이는 거래를 위에서 아래 순서로 모두 옮겨라. 계산하거나 추측하지 않는다.
+- date_text: 그 거래의 날짜를 화면 글자 그대로(예: "2026.11.28", "11.28", "11월 28일"). 날짜가 목록 위쪽 구분 머리글에만 있으면 그 머리글 글자를 쓴다. 안 보이면 null.
+- time: 거래 시각 원문(예: "14:03"). 없으면 null.
+- direction: 입금이면 "in", 출금(이체·결제·인출)이면 "out". 화면에서 분명하지 않으면 null.
+- amount: 거래 금액(원, 숫자만, 부호 없이). 잔액과 헷갈리지 않는다.
+- balance: 거래 후 잔액(원, 숫자만). 없으면 null.
+- counterpart: 입금자·받는 사람·적요 이름 원문(예: "김세입", "홍길동(301)"). memo: 그 밖의 메모 원문.
+- 화면 맨 위·아래가 잘린 거래는 truncated=true.
+- bank: 은행 이름, account: 화면에 보이는 계좌번호 일부(없으면 null).
+"""
+BANK_SCHEMA = {
+    'type': 'OBJECT',
+    'properties': {
+        'bank': {'type': 'STRING', 'nullable': True},
+        'account': {'type': 'STRING', 'nullable': True},
+        'transactions': {'type': 'ARRAY', 'items': {'type': 'OBJECT', 'properties': {
+            'date_text': {'type': 'STRING', 'nullable': True},
+            'time': {'type': 'STRING', 'nullable': True},
+            'direction': {'type': 'STRING', 'enum': ['in', 'out'], 'nullable': True},
+            'amount': {'type': 'INTEGER', 'nullable': True},
+            'balance': {'type': 'INTEGER', 'nullable': True},
+            'counterpart': {'type': 'STRING', 'nullable': True},
+            'memo': {'type': 'STRING', 'nullable': True},
+            'truncated': {'type': 'BOOLEAN'},
+        }, 'required': ['amount']}},
+    },
+    'required': ['transactions'],
+}
+
+CONTRACT_PROMPT = """이 이미지는 한국 주택 임대차 계약서의 한 쪽(사진 또는 PDF)이다. 보이는 값만 옮긴다. 추측하지 않는다.
+- tenant_name, tenant_phone: 임차인 이름·연락처 원문. landlord_name: 임대인 이름.
+- address: 임대할 부분의 소재지 원문, unit_no: 호실(예: "301호").
+- start_date, end_date: 임대차 기간 YYYY-MM-DD. contract_date: 계약일.
+- deposit: 보증금(원, 숫자만). rent: 월 차임(월세, 원). fee: 관리비(원). 한글 금액(예: 오백만원)도 숫자로 바꾼다.
+- due_day: 월세 지급일(매월 며칠, 숫자).
+- special_terms: 특약사항 원문(줄바꿈 유지). 이 쪽에 없는 값은 null.
+"""
+CONTRACT_SCHEMA = {
+    'type': 'OBJECT',
+    'properties': {k: {'type': 'STRING', 'nullable': True} for k in
+                   ('tenant_name', 'tenant_phone', 'landlord_name', 'address', 'unit_no', 'start_date', 'end_date', 'contract_date',
+                    'special_terms')}
+    | {k: {'type': 'INTEGER', 'nullable': True} for k in ('deposit', 'rent', 'fee', 'due_day')},
+    'required': ['tenant_name'],
+}
+
+RECEIPT_PROMPT = """이 이미지는 영수증(카드 전표, 간이영수증, 세금계산서, 이체 확인증 등)이다. 보이는 값만 옮긴다.
+- vendor: 상호(가게·업체 이름). date: 거래일 YYYY-MM-DD(연도가 안 보이면 null). amount: 합계 금액(원, 숫자만).
+- items: 품목·작업 내용 원문 요약 한 줄(예: "수전 교체, 출장비"). payment_method: 카드/현금/이체 등 원문.
+- 보이지 않는 값은 null.
+"""
+RECEIPT_SCHEMA = {
+    'type': 'OBJECT',
+    'properties': {k: {'type': 'STRING', 'nullable': True} for k in ('vendor', 'date', 'items', 'payment_method', 'note')}
     | {'amount': {'type': 'INTEGER', 'nullable': True}},
     'required': ['amount'],
 }
@@ -251,6 +313,55 @@ def validate_bill(data):
 
 
 # ── 작업 만들기 ───────────────────────────────────────────────
+def _won(v):
+    """금액: 정수 또는 '1,200,000원' 같은 글자 → 정수. 음수·이상값은 None."""
+    if isinstance(v, str):
+        v = re.sub(r'[,\s원₩]', '', v)
+        v = int(v) if v.isdigit() else None
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 10**12 else None
+
+
+def validate_bank(data):
+    from . import banktx
+    if not isinstance(data, dict) or not isinstance(data.get('transactions'), list):
+        raise AIError('거래내역 읽기 결과 형식이 올바르지 않습니다.')
+    out = []
+    for t in data['transactions']:
+        if not isinstance(t, dict):
+            continue
+        amount = _won(t.get('amount'))
+        if not amount:
+            continue
+        date_text = _text(t.get('date_text'), 40)
+        out.append(dict(date_text=date_text, date=banktx.parse_date(date_text), time=banktx.parse_time(t.get('time')),
+                        direction=t.get('direction') if t.get('direction') in ('in', 'out') else None, amount=amount,
+                        balance=_won(t.get('balance')), payer=_text(t.get('counterpart'), 150) or '', memo=_text(t.get('memo'), 300) or '',
+                        truncated=t.get('truncated') is True))
+    return dict(bank=_text(data.get('bank'), 40), account=_text(data.get('account'), 40), transactions=out)
+
+
+def validate_contract(data):
+    if not isinstance(data, dict):
+        raise AIError('계약서 읽기 결과 형식이 올바르지 않습니다.')
+    due = data.get('due_day')
+    due = due if isinstance(due, int) and not isinstance(due, bool) and 1 <= due <= 31 else None
+    out = dict(tenant_name=_text(data.get('tenant_name'), 120), tenant_phone=_text(data.get('tenant_phone'), 40),
+               landlord_name=_text(data.get('landlord_name'), 120), address=_text(data.get('address'), 300),
+               unit_no=_text(data.get('unit_no'), 20), start_date=_iso(data.get('start_date')), end_date=_iso(data.get('end_date')),
+               contract_date=_iso(data.get('contract_date')), deposit=_won(data.get('deposit')), rent=_won(data.get('rent')),
+               fee=_won(data.get('fee')), due_day=due, special_terms=_text(data.get('special_terms'), 5000))
+    if out['start_date'] and out['end_date'] and out['start_date'] > out['end_date']:
+        out['start_date'] = out['end_date'] = None  # 바뀐 기간은 쓰지 않는다
+    return out
+
+
+def validate_receipt(data):
+    if not isinstance(data, dict) or 'amount' not in data:
+        raise AIError('영수증 읽기 결과 형식이 올바르지 않습니다.')
+    return dict(vendor=_text(data.get('vendor'), 150), date=_iso(data.get('date')), amount=_won(data.get('amount')),
+                items=_text(data.get('items'), 500), payment_method=_text(data.get('payment_method'), 40), note=_text(data.get('note'), 300))
+
+
 def input_hash(file_sha, kind, version):
     return hashlib.sha256(f'{file_sha}:{kind}:{version}'.encode()).hexdigest()
 
@@ -281,7 +392,7 @@ def enqueue(s, batch, user_id):
     current = latest_jobs(s, batch['id'], kind)
     created = reused = 0
     for it in items:
-        if not (it['mime'].startswith('image/') or (kind == 'bill' and it['mime'] == 'application/pdf')):
+        if not (it['mime'].startswith('image/') or (kind in PDF_KINDS and it['mime'] == 'application/pdf')):
             continue
         job = current.get(it['file_id'])
         if job and job['status'] in ('queued', 'running', 'done'):
@@ -391,11 +502,20 @@ def run_one():
             )
         elif job['kind'] == 'meter':
             merged = validate_meter(call(METER_PROMPT, METER_SCHEMA, 'image/jpeg', image_parts(raw_file, tall=False)[0]))
-        else:  # bill: PDF는 그대로, 사진은 줄여서
+        elif job['kind'] == 'bank':  # 긴 거래내역 캡처는 조각으로 나눠 읽고, 조각 사이 겹침은 확인 화면에서 코드가 정리
+            parts = image_parts(raw_file)
+            results = [validate_bank(call(BANK_PROMPT, BANK_SCHEMA, 'image/jpeg', jpg)) for jpg in parts]
+            merged = dict(bank=next((r['bank'] for r in results if r['bank']), None),
+                          account=next((r['account'] for r in results if r['account']), None),
+                          transactions=[dict(t, slice=n) for n, r in enumerate(results) for t in r['transactions']], slices=len(parts))
+        else:  # 고지서·계약서·영수증: PDF는 그대로, 사진은 줄여서
+            prompt, schema, check = {'bill': (BILL_PROMPT, BILL_SCHEMA, validate_bill),
+                                     'contract': (CONTRACT_PROMPT, CONTRACT_SCHEMA, validate_contract),
+                                     'receipt': (RECEIPT_PROMPT, RECEIPT_SCHEMA, validate_receipt)}[job['kind']]
             if f.mime == 'application/pdf':
-                merged = validate_bill(call(BILL_PROMPT, BILL_SCHEMA, 'application/pdf', raw_file))
+                merged = check(call(prompt, schema, 'application/pdf', raw_file))
             else:
-                merged = validate_bill(call(BILL_PROMPT, BILL_SCHEMA, 'image/jpeg', image_parts(raw_file, tall=False)[0]))
+                merged = check(call(prompt, schema, 'image/jpeg', image_parts(raw_file, tall=False)[0]))
         _finish(job, status='done', result=merged, response_raw='\n'.join(raws)[:200000], model=gemini.settings()['model'],
                 input_tokens=usage['input_tokens'], output_tokens=usage['output_tokens'], cost_usd_micro=gemini.cost_micro(usage))
     except Exception as e:  # noqa: BLE001 — 어떤 실패든 작업에 기록하고 다음으로
@@ -466,7 +586,9 @@ def review(s, batch):
     kind = batch_kind(batch)
     if kind == 'conversation':
         return review_conversation(s, batch)
-    if kind in ('meter', 'bill'):
+    if kind == 'bank':
+        return review_bank(s, batch)
+    if kind in ('meter', 'bill', 'contract', 'receipt'):
         return review_extract(s, batch, kind)
     return dict(jobs=[], results=[], suggestion={}, warnings=[])
 
@@ -526,6 +648,31 @@ def review_extract(s, batch, kind):
                         warns.append(f"읽은 값({sug['value']})이 직전 검침({hist[-1]['value']})보다 작습니다. 사진을 다시 확인하세요.")
                 except ValueError:
                     pass
+    elif kind == 'contract':
+        sug = {k: first(k) for k in sug}  # 계약서는 여러 쪽: 쪽마다 보이는 값을 모음
+        for k in ('deposit', 'rent', 'start_date', 'end_date'):
+            vals = sorted({str(r[k]) for r in results if r.get(k) not in (None, '')})
+            if len(vals) > 1:
+                warns.append(f"쪽마다 읽은 {CONTRACT_LABEL[k]} 값이 다릅니다: {', '.join(vals)}")
+        lease = s.execute(select(leases).where(leases.c.id == batch['lease_id'])).mappings().first() if batch['lease_id'] else None
+        if lease:
+            diff = [CONTRACT_LABEL[k] for k in ('start_date', 'end_date', 'deposit', 'rent', 'fee', 'due_day')
+                    if sug.get(k) not in (None, '') and lease.get(k) is not None and str(lease[k]) != str(sug[k])]
+            if diff:
+                warns.append('선택한 계약 기록과 다른 값: ' + ', '.join(diff) + '. 계약서를 보고 확인한 뒤 반영하세요.')
+            t = s.execute(select(tenants).where(tenants.c.id == lease['tenant_id'])).mappings().first()
+            if t and sug.get('tenant_name') and re.sub(r'\s', '', t['name']) not in re.sub(r'\s', '', sug['tenant_name']):
+                warns.append(f"계약서의 임차인({sug['tenant_name']})이 선택한 계약의 세입자({t['name']})와 다릅니다.")
+        unit = s.execute(select(units).where(units.c.id == batch['unit_id'])).mappings().first() if batch['unit_id'] else None
+        if unit and sug.get('unit_no') and digits(sug['unit_no']) and digits(sug['unit_no']) != digits(unit['number']):
+            warns.append(f"계약서의 호실({sug['unit_no']})이 선택한 호실({unit['number']}호)과 다릅니다.")
+    elif kind == 'receipt':
+        if len(results) > 1:
+            amounts = sorted({r['amount'] for r in results if r.get('amount')})
+            if len(amounts) > 1:
+                warns.append('영수증이 여러 장입니다. 금액: ' + ', '.join(f'{a:,}원' for a in amounts) + ' — 합계는 직접 확인하세요.')
+        if results and not sug.get('amount'):
+            warns.append('AI가 금액을 읽지 못했습니다. 영수증을 보고 직접 입력하세요.')
     else:
         if len(results) > 1:
             sug = {k: first(k) for k in sug}  # 여러 장이면 장마다 보이는 값을 모음
@@ -541,6 +688,54 @@ def review_extract(s, batch, kind):
         if chosen and match and match['id'] != chosen:
             warns.append('선택한 공과금 기록과 고지서의 고객번호가 다릅니다.')
     return dict(jobs=job_view, results=results, suggestion=sug, warnings=warns)
+
+
+CONTRACT_LABEL = {'start_date': '계약 시작일', 'end_date': '계약 종료일', 'deposit': '보증금', 'rent': '월세', 'fee': '관리비',
+                  'due_day': '납부일'}
+
+
+def review_bank(s, batch):
+    """거래 후보: 캡처(조각) 사이 겹침과 장부의 기존 거래를 코드가 비교해 중복·중복 의심을 표시한다(기본은 빼 둠)."""
+    from . import banktx
+    jobs = latest_jobs(s, batch['id'], 'bank')
+    job_view, cands, warns = [], [], []
+    for n, it in enumerate(_batch_files(s, batch), 1):
+        j = jobs.get(it['file_id'])
+        if not j:
+            continue
+        job_view.append(dict(id=j['id'], file_id=it['file_id'], image_no=n, status=j['status'], error=j['error'],
+                             reused=j['status'] == 'done' and j['attempts'] == 0))
+        if j['status'] != 'done' or not j['result']:
+            continue
+        for t in j['result'].get('transactions', []):
+            c = dict(t, file_id=it['file_id'], image_no=n, note=t.get('memo') or '', dup='ok', reason='', include=True)
+            problems = [x for x, ok in (('날짜', c['date']), ('입출금 구분', c['direction'])) if not ok]
+            if problems:
+                c.update(include=False, dup='incomplete', reason=' · '.join(problems) + ' 확인 필요')
+            elif c.get('truncated'):
+                c.update(include=False, dup='incomplete', reason='화면에서 잘린 거래 — 다른 캡처에 전체가 있는지 확인')
+            if c['include']:
+                for prev in cands:
+                    if prev['include'] and banktx.compare(c, prev) == 'duplicate':
+                        c.update(include=False, dup='duplicate', reason=f"앞 캡처({prev['image_no']}번)와 겹침")
+                        break
+            if c['include']:
+                state, old = banktx.existing_match(s, c)
+                if state == 'duplicate':
+                    c.update(include=False, dup='duplicate', reason='이미 등록된 거래: ' + banktx.describe(old))
+                elif state == 'suspect':
+                    c.update(include=False, dup='suspect', reason='비슷한 거래가 장부에 있음: ' + banktx.describe(old) + ' (시각·잔액이 없어 구분 불가)')
+            if c['include']:
+                for prev in cands:
+                    if prev['include'] and banktx.compare(c, prev) == 'suspect':
+                        c.update(include=False, dup='suspect', reason=f"{prev['image_no']}번 캡처의 거래와 같아 보임(시각·잔액이 없어 구분 불가)")
+                        break
+            cands.append(c)
+    for n, c in enumerate(cands):
+        c['key'] = n
+    if any(c['dup'] == 'incomplete' for c in cands):
+        warns.append('날짜·입출금 구분을 읽지 못했거나 잘린 거래는 빼 두었습니다. 확인 후 고쳐서 넣으세요.')
+    return dict(jobs=job_view, candidates=cands, warnings=warns)
 
 
 def meters_history(s, utility_id):

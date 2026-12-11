@@ -26,6 +26,7 @@ app/services/ai.py       ai_jobs 작업(대화 추출·요약), 백그라운드 
 app/services/convmerge.py 캡처 간 겹침·중복 의심 판단과 날짜·시각 해석(AI가 아닌 코드)
 app/services/meters.py   검침값 점검 규칙(직전보다 작음·급증·계약 연결 등, AI 아님). app/routes/utilities.py 검침 점검·고객번호 변경
 app/routes/work.py       업무 연결 API(/api/links, 직접 만든 'manual' 연결만 해제)와 호실 통합 업무 이력(/api/units/{id}/timeline)
+app/services/banktx.py   은행 거래 날짜 해석·중복 판단(잔액/시각+상대 일치=중복, 구분 불가=의심). 캡처·직접 입력 모두 사용
 app/static/js/         빌드 없는 ES 모듈. view.js 등록부(pages, roomTabs, actions)에 각 pages/*.js가 등록
                        upload.js(파일 선택·한 장씩 업로드), pwa.js(서비스워커·공유 처리), prefs.js(기기 편의 설정)
 app/static/sw.js       서비스워커(화면 파일 네트워크 우선, 공유 파일 임시 보관). main.py가 빌드 id를 넣어 /sw.js로 제공

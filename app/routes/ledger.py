@@ -26,7 +26,7 @@ from ..db import (
     utilities,
     utility_bills,
 )
-from ..services import meters
+from ..services import banktx, meters
 from ..services.links import link
 
 router = APIRouter()
@@ -149,6 +149,10 @@ def save_entity(s, u, name, v, id=None):
     if name == 'readings':  # 직전 검침보다 작음 등 → 사용자 확인 후 저장
         meters.require_confirmed(meters.check(s, merged['utility_id'], merged['value'], merged['reading_date'], merged.get('kind'),
                                               merged.get('lease_id'), exclude_id=id), v)
+    if name == 'transactions' and not id:  # 같은 거래가 이미 있으면 확인 후에만 저장
+        state, old_tx = banktx.existing_match(s, merged)
+        if state and not v.get('confirm_warnings'):
+            fail(('이미 등록된 거래와 같습니다: ' if state == 'duplicate' else '비슷한 거래가 이미 있습니다: ') + banktx.describe(old_tx), 428)
     if id:
         s.execute(update(t).where(t.c.id == id).values(**patch, updated_at=now()))
     else:

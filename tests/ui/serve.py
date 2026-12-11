@@ -83,7 +83,18 @@ _n = {'img': 0}
 def fake_post(url, body, headers, timeout):
     req = json.loads(body)
     parts = req['contents'][0]['parts']
-    if '계약 갱신(재계약)' in parts[0]['text']:
+    if '거래내역' in parts[0]['text']:  # 같은 거래가 두 번(캡처 조각 겹침) → 하나는 '앞 캡처와 겹침'
+        t1 = {'date_text': '2026.12.05', 'time': '14:03', 'direction': 'in', 'amount': 500000, 'balance': 1500000,
+              'counterpart': '김세입', 'truncated': False}
+        out = {'bank': '국민은행', 'transactions': [t1, dict(t1), {'date_text': '2026.12.06', 'time': '09:10', 'direction': 'out',
+                                                                    'amount': 33000, 'balance': 1467000, 'counterpart': '관리비 이체',
+                                                                    'truncated': False}]}
+    elif '임대차 계약서' in parts[0]['text']:
+        out = {'tenant_name': '김세입', 'unit_no': '301호', 'deposit': 5000000, 'rent': 480000, 'fee': 50000,
+               'start_date': None, 'end_date': None, 'due_day': 10, 'special_terms': '반려동물 금지'}
+    elif '영수증' in parts[0]['text']:
+        out = {'vendor': '동네설비', 'date': '2026-12-01', 'amount': 85000, 'items': '배수구 뚫음', 'payment_method': '이체'}
+    elif '계약 갱신(재계약)' in parts[0]['text']:
         out = {'intent': 'renew', 'evidence': ['네 재계약 할게요.'], 'proposed_deposit': None, 'proposed_rent': None,
                'proposed_fee': None, 'move_out_date': None, 'note': '세입자가 재계약 의사를 밝힘'}
     elif '계량기' in parts[0]['text']:  # 직전(01234)보다 작은 값 → 저장 시 경고 확인

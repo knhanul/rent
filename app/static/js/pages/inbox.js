@@ -8,7 +8,7 @@ import { $, btn, card, close, empty, field, fieldHtml, form, toast } from '../ui
 import { esc, fmt, lab, today } from '../util.js';
 import { pickFiles, uploadSummary, uploadToBatch } from '../upload.js';
 import { actions, go, pages, render, show } from '../view.js';
-import { analysisPending, confirmedMessages, extractSection, loadReview, reviewSection, setRerender } from './review.js';
+import { analysisPending, bankSection, confirmedMessages, confirmedTransactions, extractSection, loadReview, reviewSection, setRerender } from './review.js';
 
 // [유형, 이름, 호실 필수] — 서버 intake.DOC_TYPES 와 같은 목록
 export const DOC_TYPES = [
@@ -20,6 +20,7 @@ export const DOC_TYPES = [
   ['contract', '계약서', true],
   ['bank', '은행 입출금', false],
   ['bill', '공과금 고지서', false],
+  ['receipt', '영수증', false],
   ['other', '기타 자료', false],
 ];
 export const docLabel = (t) => DOC_TYPES.find((d) => d[0] === t)?.[1] || '유형 미지정';
@@ -35,7 +36,7 @@ const STATUS = {
 };
 const SOURCE = { share: '공유', inbox: '수집함', room: '호실 화면' };
 // 등록 뒤 돌아갈 호실 탭
-const TAB_FOR = { room_photo: 'photos', contract: 'photos', other: 'photos', conversation: 'messages', meter_electric: 'utilities', meter_gas: 'utilities', bill: 'utilities', repair: 'tasks' };
+const TAB_FOR = { room_photo: 'photos', contract: 'leases', receipt: 'tasks', other: 'photos', conversation: 'messages', meter_electric: 'utilities', meter_gas: 'utilities', bill: 'utilities', repair: 'tasks' };
 
 const batchKey = () => 'batch:' + S.batchId;
 const current = () => cached(batchKey());
@@ -204,6 +205,19 @@ function optionFields(b) {
       field('note', '메모', 'textarea'),
     ];
   }
+  if (t === 'receipt') {
+    const ts = list('tasks').filter((x) => (u ? x.unit_id === u : x.status !== 'done'));
+    return [
+      field('task_id', '관련 수리·업무 (고르면 연결)', 'select', ts.map((x) => [x.id, `${unitName(x.unit_id)} ${x.title} (${lab(x.status)})`])),
+      field('amount', '금액', 'number'),
+      field('date', '거래일', 'date'),
+      field('vendor', '상호'),
+      field('category', '지출 분류', 'suggest', ['수리비', '청소비', '소모품', '공과금', '기타']),
+      field('apply_cost', '업무 비용에 반영 (비우면 안 함)', 'select', [['1', '반영 (금액을 업무 비용으로)']]),
+      field('record_tx', '출금 거래로 기록 (비우면 안 함)', 'select', [['1', '기록 (장부에 출금 추가)']]),
+      field('note', '메모', 'textarea'),
+    ];
+  }
   if (t === 'repair') {
     const ts = list('tasks').filter((x) => x.unit_id === u && x.status !== 'done');
     return [
@@ -217,8 +231,9 @@ function optionFields(b) {
 
 const TYPE_NOTICE = {
   conversation: '캡처 이미지는 대화에 원본으로 연결됩니다. 아래 \'대화 내용\'에서 AI로 글자를 추출하거나 직접 입력한 뒤, 확인한 메시지만 등록됩니다.',
-  contract: '관련 계약을 고르면 계약에 연결됩니다.',
-  bank: '지금은 원본만 보관합니다. 입출금 자동 인식은 이후 단계에서 추가됩니다.',
+  contract: '관련 계약을 고르면 원본이 계약에 연결됩니다. AI가 읽은 값은 \'계약 정보에 반영\'을 눌러 계약 화면에서 확인 후 저장합니다(자동 변경 없음).',
+  bank: '거래내역 캡처를 AI로 읽어 거래 후보를 만듭니다. 이미 등록된 거래·캡처끼리 겹친 거래는 빼 두고, 넣기로 둔 거래만 등록합니다. 수납 배분은 수납 화면에서 직접 합니다.',
+  receipt: '수리 업무를 고르면 영수증이 연결되고, 고른 경우에만 업무 비용 반영·출금 거래 기록을 합니다. 아무것도 고르지 않으면 원본만 보관합니다.',
   bill: '공과금(고객번호)을 고르면 청구 내역(기간·금액·기한)이 기록되고, 고르지 않으면 원본만 보관합니다. 호실은 공과금 기록에서 정해집니다.',
 };
 
@@ -246,7 +261,7 @@ function batchPage() {
   }
   const [st, cls] = STATUS[b.status] || [lab(b.status), ''];
   return `${back}<div class="card sticky">${summaryLine(b)}<span class="badge ${cls}">${esc(st)}</span></div>
-    ${itemsSection(b)}${typeSection(b)}${roomSection(b)}${leaseSection(b)}${extractSection(b)}${optionSection(b)}${reviewSection(b)}
+    ${itemsSection(b)}${typeSection(b)}${roomSection(b)}${leaseSection(b)}${extractSection(b)}${bankSection(b)}${optionSection(b)}${reviewSection(b)}
     <div class="formfoot batchfoot">${btn('버리기', 'b-discard', 'quiet danger')}${btn('임시 보관', 'b-hold')}${btn('등록', 'b-register', 'primary')}</div>`;
 }
 
@@ -423,6 +438,10 @@ Object.assign(actions, {
       if (analysisPending(b) && !confirm('글자 추출이 아직 끝나지 않았습니다. 지금 등록하면 추출 결과 없이 캡처만 대화에 연결됩니다. 등록할까요?')) return;
       body.messages = confirmedMessages();
     }
+    if (b.doc_type === 'bank') {
+      if (analysisPending(b) && !confirm('거래내역을 아직 읽는 중입니다. 지금 등록하면 원본만 보관됩니다. 등록할까요?')) return;
+      body.transactions = confirmedTransactions();
+    }
     let r;
     try {
       r = await api(`/intake/batches/${S.batchId}/register`, 'POST', body);
@@ -432,14 +451,20 @@ Object.assign(actions, {
       r = await api(`/intake/batches/${S.batchId}/register`, 'POST', { ...body, confirm_warnings: true });
     }
     prefs.remember(b.unit_id, b.doc_type, b.options);
-    const msgs = r.messages ? ` (메시지 ${r.messages}개)` : '';
+    const msgs = r.messages
+      ? ` (메시지 ${r.messages}개)`
+      : r.transactions
+        ? ` (거래 ${r.transactions.length}건${r.skipped ? `, 이미 있는 거래 ${r.skipped}건 제외` : ''})`
+        : '';
     toast(`${docLabel(b.doc_type)} ${r.files.length}개${msgs}를 ${b.unit_id ? unitName(b.unit_id) : '건물 자료'}에 등록했습니다.`);
     S.rv = null;
+    S.bk = null;
     S.D = await api('/data'); // 검침·고지서·업무 등 장부가 바뀌었을 수 있다
     if (b.source === 'room' && b.unit_id) {
       await actions.room(b.unit_id);
       return actions.tab(TAB_FOR[b.doc_type] || 'photos');
     }
+    if (b.doc_type === 'bank' && r.transactions?.some((id) => by('transactions', id)?.direction === 'in')) return go('payments'); // 입금은 수납 배분으로
     return go('inbox');
   },
 });

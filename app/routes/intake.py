@@ -24,13 +24,15 @@ from ..db import (
     properties,
     readings,
     tasks,
+    transactions,
     units,
     utilities,
     utility_bills,
 )
-from ..services import ai, meters, storage
+from ..services import ai, banktx, meters, storage
 from ..services.links import link
 from .conversations import add_message
+from .ledger import validate
 
 router = APIRouter()
 
@@ -44,6 +46,7 @@ DOC_TYPES = {
     'bill': ('공과금 고지서', False),
     'contract': ('임대차 계약서', True),
     'repair': ('시설 및 수리', True),
+    'receipt': ('영수증', False),
     'other': ('기타 자료', False),
 }
 SOURCES = ('share', 'inbox', 'room')
@@ -377,6 +380,59 @@ def int_opt(o, key):
         fail(key + ' 값이 올바르지 않습니다.')
 
 
+TX_FIELDS = 'date time direction amount payer category account balance note'
+
+
+def save_transactions(s, u, v, its):
+    """확인 화면에서 사용자가 넣기로 한 거래만 저장. 확실한 중복은 저장하지 않고(차단), 중복 의심은 확인(428) 후 저장.
+    자동 수납 배분은 하지 않는다(수납 화면에서 사용자가 연결)."""
+    rows_in = v.get('transactions')
+    if not isinstance(rows_in, list) or len(rows_in) > 500:
+        fail('거래 목록 형식이 올바르지 않습니다.')
+    files_in = {it['file_id'] for it in its}
+    parsed, warns = [], []
+    for n, t in enumerate(rows_in, 1):
+        if not isinstance(t, dict):
+            fail('거래 목록 형식이 올바르지 않습니다.')
+        x = clean(transactions, TX_FIELDS, t)
+        for k in ('date', 'direction', 'amount'):
+            if x.get(k) in (None, ''):
+                fail(f'{n}번째 거래의 날짜·입출금·금액을 확인하세요.')
+        validate(s, 'transactions', x)
+        if x['amount'] <= 0:
+            fail(f'{n}번째 거래 금액을 확인하세요.')
+        fid = t.get('file_id')
+        parsed.append((x, fid if fid in files_in else None))
+    made, skipped, seen, todo = [], 0, [], []
+    for x, fid in parsed:
+        key = banktx.source_key(x)
+        state, old = banktx.existing_match(s, x)
+        if (key and s.execute(select(transactions.c.id).where(transactions.c.source_key == key)).first()) or state == 'duplicate':
+            skipped += 1  # 이미 장부에 있는 거래 → 다시 저장하지 않음
+            continue
+        if any(banktx.compare(x, p) == 'duplicate' for p in seen):
+            skipped += 1
+            continue
+        if state == 'suspect':
+            warns.append('비슷한 거래가 이미 있음: ' + banktx.describe(old))
+        if any(banktx.compare(x, p) == 'suspect' for p in seen):
+            warns.append('같은 날 같은 금액 거래가 두 번 들어 있음: ' + banktx.describe(x))
+        if key and any(banktx.source_key(p) == key for p in seen):
+            skipped += 1
+            continue
+        seen.append(x)
+        todo.append((x, fid))
+    if warns and not v.get('confirm_warnings'):
+        fail(' / '.join(warns[:5]) + (f' 외 {len(warns) - 5}건' if len(warns) > 5 else ''), 428)
+    for x, fid in todo:
+        tx_id = add(s, transactions, dict(x, source='capture', source_key=banktx.source_key(x)))
+        record(s, u, 'transactions', tx_id, 'create', ('입금' if x['direction'] == 'in' else '출금') + ' 거래 등록 (캡처 확인)', None,
+               {k: str(val) for k, val in x.items()})
+        made.append((tx_id, fid))
+    v['_skipped'] = skipped
+    return made
+
+
 @router.post('/api/intake/batches/{id}/register')
 def register(id: int, v: dict, s=Depends(conn), u=Depends(auth)):
     b = load_batch(s, id, lock=True)
@@ -480,6 +536,40 @@ def register(id: int, v: dict, s=Depends(conn), u=Depends(auth)):
         record(s, u, 'utility_bills', bill_id, 'create', '공과금 고지서 등록', unit_id, {k: str(x) for k, x in bill.items()})
         result['bill_id'] = bill_id
         target = ('bill', bill_id, 'bill')
+
+    elif doc_type == 'bank' and v.get('transactions') is not None:
+        made = save_transactions(s, u, v, its)
+        result.update(transactions=[t for t, _ in made], skipped=v.get('_skipped', 0))
+        for tx_id, file_id in made:
+            if file_id:
+                link(s, u['id'], 'file', file_id, 'transaction', tx_id, 'bank_capture')
+
+    elif doc_type == 'receipt':
+        # 영수증: 원본 보관 + (고르면) 수리 업무에 연결·비용 반영, 출금 거래 기록. 값은 사용자가 확인한 입력란 값만.
+        task_id = int_opt(o, 'task_id')
+        receipt_targets = []
+        if task_id:
+            task = one(s, tasks, task_id, True)
+            if unit_id and task['unit_id'] != unit_id:
+                fail('선택한 업무는 다른 호실의 기록입니다.')
+            unit_id = task['unit_id']
+            receipt_targets.append(('task', task_id, 'receipt'))
+            if opt(o, 'apply_cost') in ('1', 'true', True) and int_opt(o, 'amount') is not None:
+                s.execute(update(tasks).where(tasks.c.id == task_id).values(cost=int_opt(o, 'amount'), updated_at=now()))
+                record(s, u, 'tasks', task_id, 'update', '영수증 금액을 업무 비용에 반영', unit_id,
+                       {'before': {'cost': task['cost']}, 'after': {'cost': int_opt(o, 'amount')}})
+            result['task_id'] = task_id
+        if opt(o, 'record_tx') in ('1', 'true', True):
+            tx = dict(date=opt(o, 'date') or None, time=None, direction='out', amount=opt(o, 'amount') or None,
+                      payer=opt(o, 'vendor'), category=opt(o, 'category') or '영수증', account='', balance=None, note=opt(o, 'note'))
+            made = save_transactions(s, u, dict(v, transactions=[tx]), [])
+            if made:
+                result['transactions'] = [made[0][0]]
+                receipt_targets.append(('transaction', made[0][0], 'receipt'))
+        target = receipt_targets[0] if receipt_targets else None
+        for t in receipt_targets[1:]:
+            for it in its:
+                link(s, u['id'], 'file', it['file_id'], *t)
 
     is_photo = doc_type == 'room_photo'
     captured = storage.parse_captured_at(opt(o, 'captured_at')) if is_photo else None

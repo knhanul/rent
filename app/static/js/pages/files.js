@@ -2,13 +2,13 @@
 
 import { api } from '../api.js';
 import { S, cached, owner, unitName } from '../store.js';
-import { card, empty } from '../ui.js';
+import { btn, card, empty } from '../ui.js';
 import { esc, fmt } from '../util.js';
 import { actions, pages, show } from '../view.js';
 import { DOC_TYPES, docLabel } from './inbox.js';
 
 const LIMIT = 300;
-const LINK = { conversation: '대화', reading: '검침', task: '수리', lease: '계약' };
+const LINK = { conversation: '대화', reading: '검침', task: '업무', lease: '계약', transaction: '거래', bill: '고지서', settlement: '정산', renewal: '갱신' };
 S.fileType = '';
 
 function tile(f) {
@@ -20,7 +20,7 @@ function tile(f) {
     <strong>${esc(f.title || f.original_name)}</strong>
     <div class="muted">${esc(docLabel(f.doc_type) === '유형 미지정' ? f.category || '분류 없음' : docLabel(f.doc_type))} · ${esc(f.unit_id ? unitName(f.unit_id) : '건물 전체')}</div>
     <div class="muted">촬영 ${fmt(f.captured_at)} · 등록 ${fmt(f.created_at)} · ${esc(owner(f.user_id))}</div>
-    ${linked ? `<div class="small">연결: ${esc(linked)}</div>` : ''}</div></article>`;
+    ${linked ? `<div class="small">연결: ${esc(linked)}</div>` : ''}<div class="actions">${btn('연결', 'filelinks:' + f.id)}</div></div></article>`;
 }
 
 function render() {

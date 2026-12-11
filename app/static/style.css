@@ -1108,3 +1108,32 @@ h3.bucket {
 .tl-settlement {
   border-left-color: #c9822b;
 }
+
+/* ── 5단계: 은행 거래 후보 ───────────────────────────── */
+.txrow {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 10px 0 10px 10px;
+  border-bottom: 1px solid var(--line);
+  border-left: 4px solid var(--accent);
+}
+.txrow .grow {
+  flex: 1;
+  min-width: 0;
+}
+.txrow.suspect {
+  border-left-color: #d9a400;
+}
+.txrow.off {
+  opacity: 0.55;
+  border-left-color: var(--line);
+}
+.txrow .why {
+  color: #8a5a00;
+  font-size: 0.88rem;
+  margin-top: 2px;
+}
+.txrow .actions {
+  flex-direction: column;
+}

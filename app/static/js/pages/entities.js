@@ -143,7 +143,8 @@ export function entityList(k, rs, actions = '') {
 
 export const entitiesPage = (k) => entityList(k, list(k), btn(names[k] + ' 추가', 'new:' + k, 'primary'));
 
-export function openEntity(k, id, unitId, seed = {}) {
+// seed: 새 기록의 기본값, override: 기존 기록 위에 덮어 보여 줄 값(예: 계약서에서 읽은 값 — 저장은 사용자가 누름)
+export function openEntity(k, id, unitId, seed = {}, override = {}) {
   const old = id ? by(k, id) : null;
   const l = unitId ? active(unitId) : null;
   const v = {
@@ -156,6 +157,7 @@ export function openEntity(k, id, unitId, seed = {}) {
     lease_id: l?.id || '',
     ...seed,
     ...old,
+    ...override,
   };
   if (k === 'readings' && !old) v.lease_id = seed.lease_id || '';
   form(
