@@ -1,4 +1,4 @@
-# 누니 임대관리 (NUNI RENT) v0.1
+# 누니 임대관리 (NUNI RENT) v0.6
 
 **개인용 모바일 웹서비스 / 기존 PostgreSQL 사용 / 두 관리자 공동 관리**
 
@@ -12,7 +12,9 @@
 - 월별 청구, 부분 납부, 입금 배분 및 취소, 은행 CSV 가져오기, 입금자명 매칭 후보
 - 호실별 사진 및 계약서 PDF, 분류·목적·촬영일(EXIF 또는 직접 입력)·등록일·등록자, 사진 비교, 원본 및 미리보기
 - 전기·가스·수도 고객번호/계량기 번호, 검침값 및 사진 연결
-- 문자·카톡·통화 메모 수동 기록, 시설 수리 및 일정·담당자, 통합 변경 이력
+- 세입자 대화 묶음(문자·카톡·통화 메모 직접 입력, 메신저형 보기, 요약 별도 보관), 시설 수리 및 일정·담당자, 변경 이력
+- 사진 분류·촬영 목적·대화 주제 선택지 관리, 같은 파일(SHA-256) 재업로드 시 기존 원본 재사용
+- v0.6에서 v1.0까지 쓸 전체 DB 구조(통합 수집함, AI 분석 작업, 업무 연결, 공과금 고지서 등) — 개발 계획과 진행 현황은 `PLAN.md`
 - 퇴실 보증금 정산 초안, 일할 월세 계산, 공제/추가 항목, 정산 확정·계약 종료, 브라우저 인쇄/PDF 저장
 - 기존 엑셀 미리보기 및 가져오기, JSON 장부 내보내기
 
@@ -74,7 +76,7 @@ pg_dump -Fc -h 127.0.0.1 -U nuni_rent -d nuni_rent -f rent_backup.dump
 # private_uploads/ 전체도 별도 암호화 백업
 ```
 
-복구 시 별도 테스트 DB에서 `pg_restore`와 파일 복원을 검증합니다. JSON 내보내기는 업무 자료 열람용이며 완전한 복구 파일이 아닙니다. `manage.py init-db`는 신규 테이블 생성용이며 기존 스키마 마이그레이션 도구는 아닙니다.
+복구 시 별도 테스트 DB에서 `pg_restore`와 파일 복원을 검증합니다. JSON 내보내기는 업무 자료 열람용이며 완전한 복구 파일이 아닙니다. `manage.py init-db`는 없는 테이블만 만들며, DB 구조가 코드와 다르면 멈춥니다. 구조가 바뀐 버전으로 올릴 때는 백업 후 `manage.py reset-db --confirm "DELETE ALL RENT DATA"`로 초기화합니다(DEPLOY.md).
 
 ## 5. 기존 엑셀 이전
 
@@ -102,28 +104,35 @@ pg_dump -Fc -h 127.0.0.1 -U nuni_rent -d nuni_rent -f rent_backup.dump
 ## 8. 프로젝트 구조
 
 ```
-app/db.py              SQLAlchemy 관계형 스키마
-app/main.py            로그인, API, 업무 규칙, 업로드
-app/imports.py         기존 Excel 해석 및 검토
-app/static/index.html  웹 앱 진입점
-app/static/style.css   모바일/PC 반응형 UI
-app/static/app.js      화면 및 업무 연결
-manage.py              DB 초기화, 사용자 생성·관리
-tests/test_app.py      임시 DB 기반 통합 및 파서 검증
-requirements.txt      패키지
-.env.example          운영 설정 예제
-DESIGN.md              이번 버전의 범위 및 후속 계획
+app/config.py            설정, 버전
+app/db.py                전체 스키마, init-db / reset-db, 이전 구조 감지
+app/core.py              DB 세션·인증·입력 검증·변경 이력
+app/routes/              API: auth, data(기본 장부·이력·내보내기), ledger(장부·갱신·수납·정산),
+                         files(사진·문서), conversations(대화), importer(엑셀·은행 CSV)
+app/services/storage.py  원본 파일 저장(모든 업로드 공통): SHA-256 중복 재사용, EXIF, 미리보기
+app/services/links.py    업무 연결(한 파일을 여러 업무에)
+app/imports.py           기존 Excel 해석
+app/nuni_auth.py         누니 ID(OIDC) 로그인
+app/static/index.html    웹 앱 진입점
+app/static/style.css     모바일/PC 반응형 UI
+app/static/js/           빌드 없는 ES 모듈 (main.js → view.js 등록부 → pages/*.js 화면별)
+manage.py                init-db, reset-db, 사용자 관리
+tests/                   pytest (SQLite / PostgreSQL), tests/ui/ 브라우저 점검
+CLAUDE.md                개발 원칙·구조 요약 (AI 개발 도구용)
+PLAN.md                  개발 계획 및 진행 현황
 ```
 
 ## 9. 테스트 및 한계
 
 ```sh
 python -m pip install pytest httpx
-python -m pytest -q tests
-# Node가 설치되어 있다면 JS 구문 확인
-node --check app/static/app.js
+python -m pytest -q tests                      # 임시 SQLite
+TEST_DATABASE_URL=postgresql+psycopg://user:pw@127.0.0.1:5432/nuni_rent_test python -m pytest -q tests
+# 브라우저 점검 (Playwright + Chromium 필요): 임시 DB로 서버를 띄우고 모든 화면을 갤럭시 크기로 연다
+python tests/ui/serve.py /tmp/rent-ui 8765 &
+node tests/ui/smoke.mjs /tmp/rent-ui 8765
 ```
 
-테스트는 임시 SQLite DB를 사용하며 운영 PostgreSQL 연결은 `DATABASE_URL=postgresql+psycopg://...`만 사용합니다. 실제 PostgreSQL 서버 및 스마트폰 브라우저에서 운영 전 별도 검증이 필요합니다. 데이터베이스를 공개하지 마세요.
+PostgreSQL 테스트 DB 이름은 `_test`로 끝나야 하며 테스트마다 모든 테이블을 지우고 다시 만듭니다. 운영 DB를 지정하지 마세요. 스마트폰 실기기 확인은 별도로 필요합니다.
 
-이 버전에는 실제 은행 API, 문자·카카오톡 자동 수집, Android 앱, Google Drive 저장, 구독, 결제, AI, 푸시 알림, PWA 오프라인 설치, 완전한 고객별 권한, 사진 일괄 등록, 엑셀 정산의 자동 계약 연결 및 PDF 서버 생성은 포함하지 않았습니다. 호실 사진, 갱신 이력 등 핵심은 동작하지만 향후 UI 개선과 실제 운영 검증이 필요합니다.
+현재 버전에는 캡처 이미지 OCR(Gemini), PWA 설치·공유, 통합 수집함 화면, 사진 일괄 등록, 공과금 고지서 화면, 은행 이미지 인식이 아직 없습니다. 단계별 계획은 `PLAN.md`를 참고하세요. 실제 은행 API, Android 앱, Google Drive 저장, 구독·결제는 범위 밖입니다.

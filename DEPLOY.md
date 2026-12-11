@@ -1,6 +1,6 @@
 # 운영 배포 — OVH (2026-12-10 부터)
 
-> 누니 임대관리(NUNI RENT)는 **OVH 51.79.248.184** 에서 `rent.nuni.co.kr` 로 서비스한다. 일반 설치 방법은 `README.md`.
+> 누니 임대관리(NUNI RENT, 현재 v0.6)는 **OVH 51.79.248.184** 에서 `rent.nuni.co.kr` 로 서비스한다. 일반 설치 방법은 `README.md`.
 
 | 항목 | 값 |
 |---|---|
@@ -23,6 +23,24 @@
 - **비상 로그인**(기본 꺼짐): `/srv/rent/.env` 에 `RENT_EMERGENCY_LOGIN_SECRET=<24자 이상 무작위>` 추가 → `cd /srv/rent && sudo APP_REV=$(cat CURRENT) docker compose up -d --no-build --force-recreate rent` → `https://rent.nuni.co.kr/?emergency=1` 에서 키 입력 → 허용 목록 첫 번째 회원으로 24시간 로그인. 쓴 뒤 줄을 지우고 다시 up.
 - `manage.py`: `init-db`, `list-users`, `disable-user --username nuni:<회원ID>`, `sign-out-all` (비밀번호 관련 명령은 없어짐).
 
+## v0.6 첫 배포 — DB 1회 초기화 (2026-12 결정: 마이그레이션 없이 재입력)
+v0.6은 DB 구조가 바뀌었다. 이전 DB에 그대로 배포하면 `init-db`가 **이전 구조를 감지하고 멈추므로** `deploy.sh`도 중단되고 기존 컨테이너가 그대로 돈다(안전). 아래 순서로 한 번만 초기화한다.
+```bash
+# 1) 소스 올리기: 아래 '배포'의 git archive 명령으로 v0.6 커밋을 /srv/rent/app 에
+# 2) 현재 DB 백업 (되돌릴 때 필요)
+SAFE=/var/backups/rent/pre-v06-$(date +%Y%m%d-%H%M%S); sudo mkdir -p "$SAFE"; sudo chmod 700 /var/backups/rent "$SAFE"
+sudo docker exec nuni-db pg_dump -U postgres -d nuni_rent -Fc | sudo tee "$SAFE/nuni_rent.dump" > /dev/null
+ls -l "$SAFE"   # 크기가 0 이 아닌지 확인
+# 3) 새 이미지로 DB 초기화 (모든 장부·로그인 기록 삭제. 확인 문구가 정확해야 실행됨)
+cd /srv/rent && sudo APP_REV=<커밋> docker compose build
+sudo APP_REV=<커밋> docker compose run --rm --no-deps rent python manage.py reset-db --confirm "DELETE ALL RENT DATA"
+# 4) 배포
+sudo /srv/rent/deploy.sh <커밋>
+```
+- 초기화 후 카카오로 다시 로그인하면 사용자 기록은 자동으로 다시 만들어진다(허용 목록은 `.env` 그대로).
+- 이전 사진·계약서 원본은 NAS `uploads/` 에 그대로 남지만 새 DB와 연결되지 않는다. 다시 등록이 끝날 때까지 지우지 말고 두었다가, 필요하면 별도 폴더로 옮긴다.
+- **v0.5로 되돌릴 때는 앱과 DB를 함께** 되돌린다: `rollback.sh db "$SAFE"` 후 `rollback.sh image <v0.5 커밋(d135b47)>`. 앱만 되돌리면 구조가 맞지 않아 오류가 난다.
+
 ## 배포
 ```bash
 # 박스/PC: 배포할 커밋 소스를 /srv/rent/app 으로
@@ -31,7 +49,7 @@ git archive <커밋> | ssh ubuntu@51.79.248.184 'sudo bash -c "rm -rf /srv/rent/
 sudo /srv/rent/deploy.sh <커밋>
 ```
 (`allow-member.sh` 등 `deploy/ovh/` 파일은 `/srv/rent/` 로 복사: `sudo cp /srv/rent/app/deploy/ovh/*.sh /srv/rent/ && sudo chmod 700 /srv/rent/*.sh`)
-`init-db` 는 마이그레이션 도구가 아니다(새 테이블만 생성). 테이블/컬럼을 바꾸는 버전은 별도 SQL 이 필요.
+`init-db` 는 마이그레이션 도구가 아니다(새 테이블만 생성 + 기본 선택지 보충). DB 구조가 코드와 다르면 아무것도 바꾸지 않고 멈춘다(위 v0.6 첫 배포 참고).
 
 ## 되돌리기 (OVH 안에서)
 - 앱만: `sudo /srv/rent/rollback.sh image <이전커밋>` (`docker images local/rent`)

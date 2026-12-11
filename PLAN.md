@@ -112,13 +112,14 @@ OVH Docker(메모리 384MB, read-only) + Caddy(업로드 25MB) + NAS 파일 저�
 지시서의 단계 순서를 조정했다. AI 없이 쓸 수 있는 공통 등록 구조와 공유 기능을 먼저 만든다. 이렇게 하면 실기기에서 가장 불확실한 공유 기능을 일찍 검증할 수 있고, "AI 없이도 기본 업무 가능" 원칙을 먼저 확보한다.
 
 ### 0단계 — 기반 정리 및 전체 스키마 (운영 DB 1회 초기화)
-- [ ] 백엔드 모듈 분리: `app/routes/`(인증, 장부, 파일·수집, AI, 대화 …), `app/services/`, 스키마 정리. 동작은 그대로 유지
-- [ ] 프런트 분리: 빌드 없는 ES 모듈(`app/static/js/*.js`)과 읽을 수 있는 서식. 화면·기능은 그대로 유지
-- [ ] `/api/data` 경량화: 대화·파일·AI·이력은 화면별 API로 분리
-- [ ] 2.2의 전체 스키마 반영, `manage.py reset-db`(확인 문구 입력 필수) 추가
-- [ ] 테스트: 기존 테스트 유지, 실제 PostgreSQL 대상 테스트 추가
-- [ ] `CLAUDE.md` 작성: 3대 원칙, 코드 구조, 테스트·배포 방법(이후 세션이 일관되게 작업하도록)
-- [ ] 버전 표기 정정(v0.5 → v0.6), README·DESIGN·DEPLOY 갱신
+- [x] 백엔드 모듈 분리: `app/routes/`(auth, data, ledger, files, conversations, importer), `app/services/`(storage, links), `core.py`, `config.py`
+- [x] 프런트 분리: 빌드 없는 ES 모듈 `app/static/js/` (등록부 `view.js` + 화면별 `pages/*.js`)
+- [x] `/api/data` 경량화: 사진(`/api/files`)·대화(`/api/conversations`)·변경 이력(`/api/history`)·엑셀 이력(`/api/legacy`)은 화면을 열 때 받음
+- [x] 2.2의 전체 스키마 반영, `manage.py reset-db --confirm "DELETE ALL RENT DATA"`, `init-db`의 이전 구조 감지(배포 중단)
+- [x] 기존 `messages`(수동 대화)를 대화 묶음 구조로 대체: 직접 입력 + 메신저형 보기
+- [x] 사진 분류·촬영 목적·대화 주제 선택지(기본값 + 추가·숨김), 같은 파일 재업로드 시 기존 원본 재사용
+- [x] 테스트: 기존 테스트를 옮기고 추가(10개), SQLite·PostgreSQL 16 모두 실행, Playwright 브라우저 점검(`tests/ui/`)
+- [x] `CLAUDE.md` 작성, 버전 v0.6.0, README·DESIGN·DEPLOY 갱신(첫 배포 초기화 절차·되돌리기 포함)
 - **사용자 확인:** 운영 DB 백업 → 배포 → `reset-db` → 건물·호실·세입자·계약 재입력 → 기존 기능 정상 동작
 
 ### 1단계 — 공통 등록 모듈 + 통합 수집함 + PWA 공유 (AI 없음) — 요구 05·06·08(일부)·12·14(일부)
@@ -182,7 +183,7 @@ OVH Docker(메모리 384MB, read-only) + Caddy(업로드 25MB) + NAS 파일 저�
 
 | 단계 | 상태 | PR | 테스트 결과 | 비고 |
 |---|---|---|---|---|
-| 0 | 미착수 | | | |
+| 0 | 검증 필요 (운영 배포·실기기 확인 대기) | | pytest 10/10 (SQLite, PostgreSQL 16), UI 점검 통과(Galaxy S9+ 크기, 13개 화면·10개 탭) | 운영 DB 초기화·재입력은 사용자 진행 |
 | 1 | 미착수 | | | |
 | 2 | 미착수 | | | |
 | 3 | 미착수 | | | |
@@ -193,4 +194,7 @@ OVH Docker(메모리 384MB, read-only) + Caddy(업로드 25MB) + NAS 파일 저�
 상태 값: 미구현 / 구현 중 / 검증 필요 / 구현 및 테스트 완료
 
 ## 6. 발견된 문제·제약 기록
-- (진행하면서 추가)
+- (0단계) v0.5 로그인 버튼의 인라인 `style` 속성이 사이트 CSP(`style-src 'self'`)에 막혀 카카오 노란 버튼 모양이 적용되지 않던 문제 → CSS 클래스로 수정.
+- (0단계) v0.5 DB에 v0.6을 그대로 배포하면 컬럼이 맞지 않아 오류가 나므로 `init-db`가 이전 구조를 감지해 멈추도록 함. 앱만 v0.5로 되돌리는 것도 불가(DB 함께 되돌림, DEPLOY.md).
+- (0단계) 초기화 후 이전 사진 원본은 NAS에 남지만 새 DB와 연결되지 않음 → 재등록 필요. 재등록 완료 전까지 지우지 않음.
+- (0단계) 정적 파일에 `Cache-Control: no-cache` 적용(배포 직후 새 화면 파일을 받도록). 1단계 PWA에서 서비스워커 캐시 버전 관리로 대체 예정.
